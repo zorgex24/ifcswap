@@ -1,0 +1,29 @@
+## Сборка
+[Bb]in/
+[Oo]bj/
+[Dd]ebug/
+[Rr]elease/
+artifacts/
+*.binlog
+
+## Visual Studio / Rider / VS Code
+.vs/
+.idea/
+.vscode/
+*.user
+*.suo
+*.userprefs
+
+## Результаты тестов и покрытия
+[Tt]est[Rr]esult*/
+coverage*.json
+coverage*.xml
+*.coverage
+
+## Временные файлы xBIM
+*.xbim
+*.xbimGC
+*.jfm
+
+## Прочее
+*.log

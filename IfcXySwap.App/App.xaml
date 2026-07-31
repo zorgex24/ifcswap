@@ -1,0 +1,8 @@
+﻿<Application x:Class="IfcXySwap.App.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:IfcXySwap.App">
+    <Application.Resources>
+        <!-- Окно создаётся в App.OnStartup: модель представления передаётся через конструктор. -->
+    </Application.Resources>
+</Application>

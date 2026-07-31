@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!--
+      net8.0-windows + UseWPF нужны только для того, чтобы тесты могли ссылаться на
+      IfcXySwap.App и проверять модель представления. Сам IfcXySwap.Core остаётся
+      на чистом net8.0 и от WPF не зависит.
+    -->
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" Version="6.0.0" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.8.0" />
+    <PackageReference Include="xunit" Version="2.5.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.5.3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <!-- Набор неявных using для WPF-проектов не включает System.IO, а тестам он нужен. -->
+    <Using Include="System.IO" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\IfcXySwap.Core\IfcXySwap.Core.csproj" />
+    <ProjectReference Include="..\IfcXySwap.App\IfcXySwap.App.csproj" />
+  </ItemGroup>
+
+</Project>
