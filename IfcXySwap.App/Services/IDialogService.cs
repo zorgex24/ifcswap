@@ -19,4 +19,10 @@ public interface IDialogService
 
     /// <summary>Информационное сообщение.</summary>
     void ShowInfo(string title, string message);
+
+    /// <summary>
+    /// Показать длинный текст в отдельном окне с возможностью выгрузить его в файл —
+    /// для отчёта диагностики.
+    /// </summary>
+    void ShowText(string title, string content, string suggestedFileName);
 }

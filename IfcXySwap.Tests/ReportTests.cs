@@ -126,18 +126,18 @@ public sealed class ReportTests
             Items =
             [
                 new ProxyPlacementInfo { Index = 1, Status = SwapStatus.Ready },
-                new ProxyPlacementInfo { Index = 2, Status = SwapStatus.NoChange },
+                new ProxyPlacementInfo { Index = 2, Status = SwapStatus.NoGeometry },
                 new ProxyPlacementInfo { Index = 3, Status = SwapStatus.NoPlacement },
                 new ProxyPlacementInfo { Index = 4, Status = SwapStatus.GridPlacementNotSupported },
             ],
         };
 
-        Assert.Equal(2, report.Processable);
+        Assert.Equal(1, report.Processable);
         Assert.Equal(1, report.WillChange);
-        Assert.Equal(2, report.Skipped);
+        Assert.Equal(3, report.Skipped);
         Assert.True(report.CanSave);
         Assert.Null(report.BlockingReason);
-        Assert.Equal(2, report.SkipReasons.Count);
+        Assert.Equal(3, report.SkipReasons.Count);
         Assert.Equal(1, report.SkipReasons[SwapStatus.NoPlacement]);
     }
 
@@ -194,7 +194,7 @@ public sealed class ReportTests
         using var model = TestModels.CreateModel(XbimSchemaVersion.Ifc4);
         using (var transaction = model.BeginTransaction("build"))
         {
-            TestModels.NewProxy(model, "Proxy", TestModels.NewLocalPlacementAt(model, 1, 2, 3));
+            TestModels.NewBoxProxy(model, "Proxy", TestModels.NewLocalPlacementAt(model, 1, 2, 3));
             transaction.Commit();
         }
 

@@ -1,4 +1,4 @@
-using Xbim.Common;
+﻿using Xbim.Common;
 using Xbim.Common.Step21;
 using Xbim.Ifc4.Interfaces;
 
@@ -23,12 +23,24 @@ internal interface ISchemaEntityFactory
     /// <summary>Новый <c>IfcLocalPlacement</c>, привязанный к тому же родителю.</summary>
     IIfcLocalPlacement NewLocalPlacement(IModel model, IIfcObjectPlacement? placementRelTo, IIfcAxis2Placement relativePlacement);
 
+    /// <summary>Новое направление; <paramref name="z"/> не задан — направление двумерное.</summary>
+    IIfcDirection NewDirection(IModel model, double x, double y, double? z);
+
     /// <summary>
-    /// Записать X и Y в существующую точку, не меняя её размерность.
+    /// Записать координаты в существующую точку, не меняя её размерность.
     /// Проверено на 6.1.605: сеттеры <c>X</c>/<c>Y</c> правят элементы <c>Coordinates</c>
     /// и не добавляют третью координату двумерной точке.
     /// </summary>
-    void SetXy(IIfcCartesianPoint point, double x, double y);
+    void SetCoordinates(IIfcCartesianPoint point, double x, double y, double? z);
+
+    /// <summary>Записать компоненты в существующее направление, не меняя его размерность.</summary>
+    void SetDirectionRatios(IIfcDirection direction, double x, double y, double? z);
+
+    /// <summary>Переписать содержимое существующего <c>IfcAxis2Placement3D</c>.</summary>
+    void SetPlacement(IIfcAxis2Placement3D placement, IIfcCartesianPoint location, IIfcDirection? axis, IIfcDirection? refDirection);
+
+    /// <summary>Переписать содержимое существующего <c>IfcAxis2Placement2D</c>.</summary>
+    void SetPlacement(IIfcAxis2Placement2D placement, IIfcCartesianPoint location, IIfcDirection? refDirection);
 }
 
 /// <summary>Подбор фабрики по схеме модели.</summary>
@@ -84,11 +96,49 @@ internal sealed class Ifc2X3EntityFactory : ISchemaEntityFactory
             p.RelativePlacement = (Xbim.Ifc2x3.GeometryResource.IfcAxis2Placement)relativePlacement;
         });
 
-    public void SetXy(IIfcCartesianPoint point, double x, double y)
+    public IIfcDirection NewDirection(IModel model, double x, double y, double? z) =>
+        model.Instances.New<Xbim.Ifc2x3.GeometryResource.IfcDirection>(d =>
+        {
+            if (z.HasValue)
+                d.SetXYZ(x, y, z.Value);
+            else
+                d.SetXY(x, y);
+        });
+
+    public void SetCoordinates(IIfcCartesianPoint point, double x, double y, double? z)
     {
         var concrete = (Xbim.Ifc2x3.GeometryResource.IfcCartesianPoint)point;
         concrete.X = x;
         concrete.Y = y;
+
+        // Третья координата пишется только тем точкам, у которых она уже есть:
+        // двумерная точка не должна стать трёхмерной.
+        if (z.HasValue && point.Coordinates.Count >= 3)
+            concrete.Z = z.Value;
+    }
+
+    public void SetDirectionRatios(IIfcDirection direction, double x, double y, double? z)
+    {
+        var concrete = (Xbim.Ifc2x3.GeometryResource.IfcDirection)direction;
+        if (z.HasValue && direction.DirectionRatios.Count >= 3)
+            concrete.SetXYZ(x, y, z.Value);
+        else
+            concrete.SetXY(x, y);
+    }
+
+    public void SetPlacement(IIfcAxis2Placement3D placement, IIfcCartesianPoint location, IIfcDirection? axis, IIfcDirection? refDirection)
+    {
+        var concrete = (Xbim.Ifc2x3.GeometryResource.IfcAxis2Placement3D)placement;
+        concrete.Location = (Xbim.Ifc2x3.GeometryResource.IfcCartesianPoint)location;
+        concrete.Axis = (Xbim.Ifc2x3.GeometryResource.IfcDirection?)axis;
+        concrete.RefDirection = (Xbim.Ifc2x3.GeometryResource.IfcDirection?)refDirection;
+    }
+
+    public void SetPlacement(IIfcAxis2Placement2D placement, IIfcCartesianPoint location, IIfcDirection? refDirection)
+    {
+        var concrete = (Xbim.Ifc2x3.GeometryResource.IfcAxis2Placement2D)placement;
+        concrete.Location = (Xbim.Ifc2x3.GeometryResource.IfcCartesianPoint)location;
+        concrete.RefDirection = (Xbim.Ifc2x3.GeometryResource.IfcDirection?)refDirection;
     }
 }
 
@@ -126,11 +176,49 @@ internal sealed class Ifc4EntityFactory : ISchemaEntityFactory
             p.RelativePlacement = (Xbim.Ifc4.GeometryResource.IfcAxis2Placement)relativePlacement;
         });
 
-    public void SetXy(IIfcCartesianPoint point, double x, double y)
+    public IIfcDirection NewDirection(IModel model, double x, double y, double? z) =>
+        model.Instances.New<Xbim.Ifc4.GeometryResource.IfcDirection>(d =>
+        {
+            if (z.HasValue)
+                d.SetXYZ(x, y, z.Value);
+            else
+                d.SetXY(x, y);
+        });
+
+    public void SetCoordinates(IIfcCartesianPoint point, double x, double y, double? z)
     {
         var concrete = (Xbim.Ifc4.GeometryResource.IfcCartesianPoint)point;
         concrete.X = x;
         concrete.Y = y;
+
+        // Третья координата пишется только тем точкам, у которых она уже есть:
+        // двумерная точка не должна стать трёхмерной.
+        if (z.HasValue && point.Coordinates.Count >= 3)
+            concrete.Z = z.Value;
+    }
+
+    public void SetDirectionRatios(IIfcDirection direction, double x, double y, double? z)
+    {
+        var concrete = (Xbim.Ifc4.GeometryResource.IfcDirection)direction;
+        if (z.HasValue && direction.DirectionRatios.Count >= 3)
+            concrete.SetXYZ(x, y, z.Value);
+        else
+            concrete.SetXY(x, y);
+    }
+
+    public void SetPlacement(IIfcAxis2Placement3D placement, IIfcCartesianPoint location, IIfcDirection? axis, IIfcDirection? refDirection)
+    {
+        var concrete = (Xbim.Ifc4.GeometryResource.IfcAxis2Placement3D)placement;
+        concrete.Location = (Xbim.Ifc4.GeometryResource.IfcCartesianPoint)location;
+        concrete.Axis = (Xbim.Ifc4.GeometryResource.IfcDirection?)axis;
+        concrete.RefDirection = (Xbim.Ifc4.GeometryResource.IfcDirection?)refDirection;
+    }
+
+    public void SetPlacement(IIfcAxis2Placement2D placement, IIfcCartesianPoint location, IIfcDirection? refDirection)
+    {
+        var concrete = (Xbim.Ifc4.GeometryResource.IfcAxis2Placement2D)placement;
+        concrete.Location = (Xbim.Ifc4.GeometryResource.IfcCartesianPoint)location;
+        concrete.RefDirection = (Xbim.Ifc4.GeometryResource.IfcDirection?)refDirection;
     }
 }
 
@@ -168,10 +256,48 @@ internal sealed class Ifc4X3EntityFactory : ISchemaEntityFactory
             p.RelativePlacement = (Xbim.Ifc4x3.GeometryResource.IfcAxis2Placement)relativePlacement;
         });
 
-    public void SetXy(IIfcCartesianPoint point, double x, double y)
+    public IIfcDirection NewDirection(IModel model, double x, double y, double? z) =>
+        model.Instances.New<Xbim.Ifc4x3.GeometryResource.IfcDirection>(d =>
+        {
+            if (z.HasValue)
+                d.SetXYZ(x, y, z.Value);
+            else
+                d.SetXY(x, y);
+        });
+
+    public void SetCoordinates(IIfcCartesianPoint point, double x, double y, double? z)
     {
         var concrete = (Xbim.Ifc4x3.GeometryResource.IfcCartesianPoint)point;
         concrete.X = x;
         concrete.Y = y;
+
+        // Третья координата пишется только тем точкам, у которых она уже есть:
+        // двумерная точка не должна стать трёхмерной.
+        if (z.HasValue && point.Coordinates.Count >= 3)
+            concrete.Z = z.Value;
+    }
+
+    public void SetDirectionRatios(IIfcDirection direction, double x, double y, double? z)
+    {
+        var concrete = (Xbim.Ifc4x3.GeometryResource.IfcDirection)direction;
+        if (z.HasValue && direction.DirectionRatios.Count >= 3)
+            concrete.SetXYZ(x, y, z.Value);
+        else
+            concrete.SetXY(x, y);
+    }
+
+    public void SetPlacement(IIfcAxis2Placement3D placement, IIfcCartesianPoint location, IIfcDirection? axis, IIfcDirection? refDirection)
+    {
+        var concrete = (Xbim.Ifc4x3.GeometryResource.IfcAxis2Placement3D)placement;
+        concrete.Location = (Xbim.Ifc4x3.GeometryResource.IfcCartesianPoint)location;
+        concrete.Axis = (Xbim.Ifc4x3.GeometryResource.IfcDirection?)axis;
+        concrete.RefDirection = (Xbim.Ifc4x3.GeometryResource.IfcDirection?)refDirection;
+    }
+
+    public void SetPlacement(IIfcAxis2Placement2D placement, IIfcCartesianPoint location, IIfcDirection? refDirection)
+    {
+        var concrete = (Xbim.Ifc4x3.GeometryResource.IfcAxis2Placement2D)placement;
+        concrete.Location = (Xbim.Ifc4x3.GeometryResource.IfcCartesianPoint)location;
+        concrete.RefDirection = (Xbim.Ifc4x3.GeometryResource.IfcDirection?)refDirection;
     }
 }

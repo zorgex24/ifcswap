@@ -27,7 +27,7 @@ public sealed class MainViewModelTests
         Assert.Equal(4, viewModel.Rows.Count);
         Assert.Equal(Path.GetFileNameWithoutExtension(source.Path) + "_xy.ifc", Path.GetFileName(viewModel.OutputPath));
         Assert.Contains(viewModel.SummaryLines, line => line.Contains("Найдено IfcBuildingElementProxy: 4"));
-        Assert.Contains(viewModel.SummaryLines, line => line.Contains("Будет изменено: 2"));
+        Assert.Contains(viewModel.SummaryLines, line => line.Contains("Будет изменено: 3"));
         Assert.Null(viewModel.OutputPathProblem);
         Assert.True(viewModel.ApplyCommand.CanExecute(null));
     }
@@ -137,10 +137,9 @@ public sealed class MainViewModelTests
         viewModel.OutputPath = source.Sibling("out.ifc");
         await viewModel.ApplyCommand.ExecuteAsync(null);
 
-        Assert.Contains(viewModel.Rows, row => row.Status == "Обменено");
-        Assert.Contains(viewModel.Rows, row => row.Status == "Без изменений (X = Y)");
+        Assert.Contains(viewModel.Rows, row => row.Status == "Изменено");
         Assert.Contains(viewModel.Rows, row => row.Status == "Нет ObjectPlacement");
-        Assert.Contains(viewModel.SummaryLines, line => line.Contains("Обменено координат: 2"));
+        Assert.Contains(viewModel.SummaryLines, line => line.Contains("Изменено объектов: 3"));
     }
 
     /// <summary>Битый файл не роняет приложение — текст ошибки уходит в панель ошибок.</summary>
@@ -203,6 +202,32 @@ public sealed class MainViewModelTests
         Assert.Contains(csvPath, viewModel.StatusMessage);
     }
 
+    /// <summary>
+    /// Диагностика доступна сразу после загрузки — до нажатия «Применить» — и открывается
+    /// отдельным окном с полным текстом отчёта.
+    /// </summary>
+    [Fact]
+    public async Task Diagnostics_IsAvailableAfterLoadAndShowsReport()
+    {
+        using var source = BuildFile();
+        var dialogs = new FakeDialogService();
+        using var viewModel = new MainViewModel(dialogs);
+
+        Assert.False(viewModel.ShowDiagnosticsCommand.CanExecute(null));
+
+        await viewModel.LoadFileAsync(source.Path);
+
+        Assert.True(viewModel.ShowDiagnosticsCommand.CanExecute(null));
+        Assert.NotNull(viewModel.StructureVerdict);
+        Assert.Contains(viewModel.SummaryLines, line => line.StartsWith("Диагностика:", StringComparison.Ordinal));
+
+        viewModel.ShowDiagnosticsCommand.Execute(null);
+
+        Assert.NotNull(dialogs.LastText);
+        Assert.Contains("ДИАГНОСТИКА СТРУКТУРЫ ФАЙЛА", dialogs.LastText);
+        Assert.Contains("ВЫВОД", dialogs.LastText);
+    }
+
     /// <summary>Открытие второго файла сбрасывает состояние от первого.</summary>
     [Fact]
     public async Task LoadingSecondFile_ResetsPreviousState()
@@ -231,10 +256,10 @@ public sealed class MainViewModelTests
 
             if (withProxies)
             {
-                TestModels.NewProxy(model, "A", TestModels.NewLocalPlacementAt(model, 10, 20, 30));
-                TestModels.NewProxy(model, "B", TestModels.NewLocalPlacementAt(model, -1, 2, 0));
-                TestModels.NewProxy(model, "Equal", TestModels.NewLocalPlacementAt(model, 5, 5, 5));
-                TestModels.NewProxy(model, "NoPlacement");
+                TestModels.NewBoxProxy(model, "A", TestModels.NewLocalPlacementAt(model, 10, 20, 30));
+                TestModels.NewBoxProxy(model, "B", TestModels.NewLocalPlacementAt(model, -1, 2, 0));
+                TestModels.NewBoxProxy(model, "Equal", TestModels.NewLocalPlacementAt(model, 5, 5, 5));
+                TestModels.NewBoxProxy(model, "NoPlacement");
             }
 
             transaction.Commit();
@@ -258,6 +283,9 @@ public sealed class MainViewModelTests
 
         public string? LastConfirmMessage { get; private set; }
 
+        /// <summary>Текст, переданный в окно диагностики.</summary>
+        public string? LastText { get; private set; }
+
         public string? PickIfcFile() => IfcPath;
 
         public string? PickOutputFile(string suggestedPath) => OutputPath;
@@ -274,5 +302,7 @@ public sealed class MainViewModelTests
         public void ShowInfo(string title, string message)
         {
         }
+
+        public void ShowText(string title, string content, string suggestedFileName) => LastText = content;
     }
 }

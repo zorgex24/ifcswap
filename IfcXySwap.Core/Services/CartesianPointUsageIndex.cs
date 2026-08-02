@@ -117,12 +117,20 @@ public sealed class CartesianPointUsageIndex
 
     /// <summary>
     /// Учитывать ссылки только на те сущности, решение по которым мы принимаем:
-    /// точки вставки и звенья цепочки размещения.
+    /// точки вставки, звенья цепочки размещения и направления осей.
     /// </summary>
+    /// <remarks>
+    /// <c>IfcDirection</c> добавлен вместе с правкой по второму заданию: она записывает
+    /// <c>Axis</c> и <c>RefDirection</c>, а направления в файлах переиспользуются особенно часто —
+    /// мутация общего направления развернула бы чужие объекты.
+    /// </remarks>
     private static void Count(Dictionary<int, int> counts, IPersistEntity entity)
     {
-        if (entity is not (IIfcCartesianPoint or IIfcObjectPlacement or IIfcAxis2Placement2D or IIfcAxis2Placement3D))
+        if (entity is not (IIfcCartesianPoint or IIfcObjectPlacement or IIfcAxis2Placement2D
+            or IIfcAxis2Placement3D or IIfcDirection))
+        {
             return;
+        }
 
         counts.TryGetValue(entity.EntityLabel, out var current);
         counts[entity.EntityLabel] = current + 1;

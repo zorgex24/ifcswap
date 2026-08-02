@@ -19,11 +19,17 @@ public sealed class IfcSwapSession : IDisposable
     private readonly CartesianPointUsageIndex _usageIndex;
     private bool _disposed;
 
-    private IfcSwapSession(IfcStore model, CartesianPointUsageIndex usageIndex, SwapReport report, string sourcePath)
+    private IfcSwapSession(
+        IfcStore model,
+        CartesianPointUsageIndex usageIndex,
+        SwapReport report,
+        StructureProbeReport structure,
+        string sourcePath)
     {
         _model = model;
         _usageIndex = usageIndex;
         Report = report;
+        Structure = structure;
         SourcePath = sourcePath;
     }
 
@@ -32,6 +38,12 @@ public sealed class IfcSwapSession : IDisposable
 
     /// <summary>Результат анализа; строки отчёта дополняются после применения правки.</summary>
     public SwapReport Report { get; private set; }
+
+    /// <summary>
+    /// Диагностика структуры файла, собранная при открытии: где фактически заданы координаты
+    /// объектов. Пользователь видит её до того, как нажмёт «Применить».
+    /// </summary>
+    public StructureProbeReport Structure { get; }
 
     /// <summary>Схема открытой модели.</summary>
     public XbimSchemaVersion Schema => _model.SchemaVersion;
@@ -89,12 +101,22 @@ public sealed class IfcSwapSession : IDisposable
             var usageIndex = CartesianPointUsageIndex.Build(model, progress, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
 
-            var report = new IfcAnalyzer().Analyze(model, usageIndex, path, progress, cancellationToken);
+            // Габариты считаются один раз: они нужны и таблице (центры), и диагностике.
+            var geometryIndex = ProxyGeometryIndex.Build(model, progress, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var report = new IfcAnalyzer().Analyze(model, usageIndex, path, geometryIndex, progress, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // Диагностика структуры идёт сразу за анализом: решение «правка размещения вообще
+            // что-нибудь изменит?» должно быть у пользователя до нажатия «Применить».
+            var structure = new IfcStructureProbe().Probe(
+                model, path, IfcStructureProbe.DefaultDetailLimit, geometryIndex, progress, cancellationToken);
 
             progress?.Report(new SwapProgress(SwapStage.Done, 100,
                 $"Анализ завершён: найдено прокси {report.ProxiesFound:N0}, к обработке {report.Processable:N0}"));
 
-            return new IfcSwapSession(model, usageIndex, report, path);
+            return new IfcSwapSession(model, usageIndex, report, structure, path);
         }
         catch
         {
@@ -110,17 +132,21 @@ public sealed class IfcSwapSession : IDisposable
     /// <exception cref="ArgumentException">Путь сохранения совпадает с исходным.</exception>
     public Task<SwapReport> ApplyAndSaveAsync(
         string outputPath,
+        TransformMode mode = TransformMode.SwapCentersRotateShape,
+        RotationDirection direction = RotationDirection.CounterClockwise,
         IProgress<SwapProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(outputPath);
 
-        return Task.Run(() => ApplyAndSave(outputPath, progress, cancellationToken), cancellationToken);
+        return Task.Run(() => ApplyAndSave(outputPath, mode, direction, progress, cancellationToken), cancellationToken);
     }
 
     /// <summary>Синхронный вариант <see cref="ApplyAndSaveAsync"/> — используется в тестах.</summary>
     public SwapReport ApplyAndSave(
         string outputPath,
+        TransformMode mode = TransformMode.SwapCentersRotateShape,
+        RotationDirection direction = RotationDirection.CounterClockwise,
         IProgress<SwapProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
@@ -137,7 +163,7 @@ public sealed class IfcSwapSession : IDisposable
             throw new ArgumentException("Файл назначения совпадает с исходным. Исходный файл не перезаписывается.", nameof(outputPath));
 
         var swapper = new IfcXySwapper();
-        swapper.Apply(_model, Report.Items, _usageIndex, progress, cancellationToken);
+        swapper.Apply(_model, Report.Items, _usageIndex, mode, direction, progress, cancellationToken);
         IsApplied = true;
 
         cancellationToken.ThrowIfCancellationRequested();

@@ -1,4 +1,4 @@
-using IfcXySwap.Core.Models;
+﻿using IfcXySwap.Core.Models;
 using IfcXySwap.Core.Services;
 using Xbim.Common.Step21;
 using Xbim.Ifc;
@@ -42,15 +42,18 @@ public sealed class GlobalCoordinateTests
         Assert.Equal(2003d, before.Y, precision: 9);
         Assert.Equal(2d, before.Z, precision: 9);
 
-        // После обмена локальная (8, 3, 2) → глобальная (1000 - 3, 2000 + 8, 2).
-        var after = item.GlobalAfter!.Value;
-        Assert.Equal(997d, after.X, precision: 9);
-        Assert.Equal(2008d, after.Y, precision: 9);
-        Assert.Equal(2d, after.Z, precision: 9);
+        // Геометрия центрирована в точке вставки, поэтому центр совпадает с ней,
+        // а правка переносит его в точку с обменянными глобальными X и Y.
+        Assert.Equal(before, item.Center);
 
-        // Именно это ТЗ требует показать пользователю: простой перестановкой здесь не обошлось.
-        Assert.NotEqual(before.Y, after.X, precision: 6);
-        Assert.Contains("глобальные X/Y после обмена не являются простой перестановкой", item.Note);
+        var plan = PlacementPlanner.Plan(item, TransformMode.SwapCentersRotateShape)!.Value;
+        Assert.Equal(2003d, plan.GlobalCenter.X, precision: 6);
+        Assert.Equal(992d, plan.GlobalCenter.Y, precision: 6);
+        Assert.Equal(2d, plan.GlobalCenter.Z, precision: 6);
+
+        // Локальные координаты при этом простой перестановкой не описываются:
+        // родитель повёрнут, и новое размещение считается через матрицу.
+        Assert.NotEqual(item.Y!.Value, plan.Location.X, precision: 6);
     }
 
     /// <summary>
@@ -75,20 +78,24 @@ public sealed class GlobalCoordinateTests
         Assert.Equal(chain.OffsetZ, before.Z, precision: 9);
     }
 
-    /// <summary>Без вложенности глобальные координаты совпадают с локальными и меняются перестановкой.</summary>
+    /// <summary>Без вложенности глобальные координаты совпадают с локальными.</summary>
     [Theory]
     [MemberData(nameof(Schemas))]
     public void FlatPlacement_GlobalEqualsLocal(XbimSchemaVersion schema)
     {
         using var source = Build(schema, model =>
-            TestModels.NewProxy(model, "Flat", TestModels.NewLocalPlacementAt(model, 12, 34, 56)));
+            TestModels.NewBoxProxy(model, "Flat", TestModels.NewLocalPlacementAt(model, 12, 34, 56)));
 
         using var session = IfcSwapSession.Open(source.Path);
         var item = Assert.Single(session.Report.Items);
 
         Assert.Equal(new GlobalCoordinates(12, 34, 56), item.GlobalBefore);
-        Assert.Equal(new GlobalCoordinates(34, 12, 56), item.GlobalAfter);
-        Assert.DoesNotContain("простой перестановкой", item.Note);
+        Assert.Equal(new GlobalCoordinates(12, 34, 56), item.Center);
+
+        // Размещение в корне модели: новая точка вставки — простая перестановка X и Y.
+        var plan = PlacementPlanner.Plan(item, TransformMode.SwapCentersRotateShape)!.Value;
+        Assert.Equal(new GlobalCoordinates(34, 12, 56), plan.Location);
+        Assert.Equal(new GlobalCoordinates(34, 12, 56), plan.GlobalLocation);
     }
 
     /// <summary>Зацикленная цепочка <c>PlacementRelTo</c> не приводит к зависанию или переполнению стека.</summary>
@@ -100,7 +107,7 @@ public sealed class GlobalCoordinateTests
             var first = TestModels.NewLocalPlacementAt(model, 1, 2, 0);
             var second = TestModels.NewLocalPlacementAt(model, 3, 4, 0, first);
             first.PlacementRelTo = second; // цикл
-            TestModels.NewProxy(model, "Cyclic", TestModels.NewLocalPlacementAt(model, 5, 6, 0, first));
+            TestModels.NewBoxProxy(model, "Cyclic", TestModels.NewLocalPlacementAt(model, 5, 6, 0, first));
         });
 
         using var session = IfcSwapSession.Open(source.Path);
@@ -108,6 +115,42 @@ public sealed class GlobalCoordinateTests
 
         Assert.Equal(SwapStatus.Ready, item.Status);
         Assert.NotNull(item.GlobalBefore);
+    }
+
+    /// <summary>
+    /// Двумерное родительское размещение без <c>RefDirection</c> не превращает глобальные
+    /// координаты в «не число».
+    /// </summary>
+    /// <remarks>
+    /// <c>ToMatrix3D</c> из Xbim.Essentials 6.1.605 возвращает для такого размещения NaN
+    /// в переносе по Z: у двумерной точки нет третьей координаты. Дальше NaN расползся бы
+    /// по всей цепочке. <c>PlacementMath</c> поэтому собирает матрицы сам.
+    /// </remarks>
+    [Theory]
+    [MemberData(nameof(Schemas))]
+    public void Parent2DPlacementWithoutRefDirection_DoesNotProduceNaN(XbimSchemaVersion schema)
+    {
+        using var source = Build(schema, model =>
+        {
+            var parent = TestModels.NewLocalPlacement(model, TestModels.NewAxis2D(
+                model, TestModels.NewPoint(model, 10, 20)));
+
+            TestModels.NewBoxProxy(model, "Under2DParent", TestModels.NewLocalPlacementAt(model, 1, 2, 3, parent));
+        });
+
+        using var session = IfcSwapSession.Open(source.Path);
+        var item = Assert.Single(session.Report.Items);
+
+        var before = item.GlobalBefore!.Value;
+        Assert.Equal(11d, before.X, precision: 9);
+        Assert.Equal(22d, before.Y, precision: 9);
+        Assert.Equal(3d, before.Z, precision: 9);
+
+        var plan = PlacementPlanner.Plan(item, TransformMode.SwapCentersRotateShape)!.Value;
+        Assert.False(double.IsNaN(plan.Location.X) || double.IsNaN(plan.Location.Y) || double.IsNaN(plan.Location.Z));
+        Assert.Equal(22d, plan.GlobalCenter.X, precision: 6);
+        Assert.Equal(11d, plan.GlobalCenter.Y, precision: 6);
+        Assert.Equal(3d, plan.GlobalCenter.Z, precision: 6);
     }
 
     /// <summary>Схемы, на которых прогоняются параметризованные тесты.</summary>
@@ -122,7 +165,7 @@ public sealed class GlobalCoordinateTests
             TestModels.NewDirection(model, 0, 0, 1),
             TestModels.NewDirection(model, 0, 1, 0)));
 
-        TestModels.NewProxy(model, "Nested", TestModels.NewLocalPlacementAt(model, 3, 8, 2, storey));
+        TestModels.NewBoxProxy(model, "Nested", TestModels.NewLocalPlacementAt(model, 3, 8, 2, storey));
     });
 
     private static TempFile Build(XbimSchemaVersion schema, Action<IfcStore> build)

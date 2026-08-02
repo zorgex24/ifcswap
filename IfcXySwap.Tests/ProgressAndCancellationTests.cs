@@ -1,4 +1,4 @@
-using IfcXySwap.Core.Models;
+﻿using IfcXySwap.Core.Models;
 using IfcXySwap.Core.Services;
 using Xbim.Common.Step21;
 using Xbim.Ifc;
@@ -22,6 +22,7 @@ public sealed class ProgressAndCancellationTests
 
         Assert.Contains(SwapStage.Opening, stages);
         Assert.Contains(SwapStage.Indexing, stages);
+        Assert.Contains(SwapStage.Measuring, stages);
         Assert.Contains(SwapStage.Analyzing, stages);
         Assert.Contains(SwapStage.Done, stages);
     }
@@ -36,7 +37,7 @@ public sealed class ProgressAndCancellationTests
         var stages = new List<SwapStage>();
         var progress = new SynchronousProgress<SwapProgress>(update => stages.Add(update.Stage));
 
-        session.ApplyAndSave(source.Sibling("out.ifc"), progress);
+        session.ApplyAndSave(source.Sibling("out.ifc"), progress: progress);
 
         Assert.Contains(SwapStage.Applying, stages);
         Assert.Contains(SwapStage.Saving, stages);
@@ -90,7 +91,7 @@ public sealed class ProgressAndCancellationTests
 
         var output = source.Sibling("out.ifc");
 
-        Assert.Throws<OperationCanceledException>(() => session.ApplyAndSave(output, null, cancellation.Token));
+        Assert.Throws<OperationCanceledException>(() => session.ApplyAndSave(output, cancellationToken: cancellation.Token));
         Assert.False(File.Exists(output));
     }
 
@@ -115,7 +116,7 @@ public sealed class ProgressAndCancellationTests
         using (var transaction = model.BeginTransaction("build"))
         {
             for (var i = 1; i <= proxyCount; i++)
-                TestModels.NewProxy(model, $"Proxy{i}", TestModels.NewLocalPlacementAt(model, i, i * 10, i * 100));
+                TestModels.NewBoxProxy(model, $"Proxy{i}", TestModels.NewLocalPlacementAt(model, i, i * 10, i * 100));
 
             transaction.Commit();
         }

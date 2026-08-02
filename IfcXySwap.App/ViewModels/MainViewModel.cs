@@ -62,6 +62,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [NotifyCanExecuteChangedFor(nameof(ExportReportCommand))]
     [NotifyCanExecuteChangedFor(nameof(CancelCommand))]
     [NotifyCanExecuteChangedFor(nameof(ChangeOutputPathCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ShowDiagnosticsCommand))]
     private bool _isBusy;
 
     /// <summary>Процент выполнения текущей стадии; <c>null</c> — объём работы неизвестен.</summary>
@@ -95,6 +96,51 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(ApplyCommand))]
     private bool _isApplied;
+
+    /// <summary>
+    /// Режим преобразования. Пока влияет только на предпросмотр центров в таблице:
+    /// правка по второму заданию ещё не реализована.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(RotationDirectionEnabled))]
+    [NotifyPropertyChangedFor(nameof(ModeProblem))]
+    [NotifyCanExecuteChangedFor(nameof(ApplyCommand))]
+    private TransformMode _transformMode = TransformMode.SwapCentersRotateShape;
+
+    /// <summary>Направление поворота на 90°.</summary>
+    [ObservableProperty]
+    private RotationDirection _rotationDirection = RotationDirection.CounterClockwise;
+
+    /// <summary>Диагностика структуры файла, собранная при открытии.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SummaryLines))]
+    [NotifyPropertyChangedFor(nameof(StructureVerdict))]
+    [NotifyCanExecuteChangedFor(nameof(ShowDiagnosticsCommand))]
+    private StructureProbeReport? _structure;
+
+    /// <summary>Доступные режимы преобразования — источник для выпадающего списка.</summary>
+    public IReadOnlyList<TransformMode> TransformModes { get; } = Enum.GetValues<TransformMode>();
+
+    /// <summary>Доступные направления поворота.</summary>
+    public IReadOnlyList<RotationDirection> RotationDirections { get; } = Enum.GetValues<RotationDirection>();
+
+    /// <summary>Направление поворота имеет смысл не во всех режимах.</summary>
+    public bool RotationDirectionEnabled => TransformMode.UsesRotationDirection();
+
+    /// <summary>
+    /// Почему выбранный режим нельзя применить, либо <c>null</c>.
+    /// </summary>
+    /// <remarks>
+    /// Отражение (определитель −1) не выражается через <c>IfcAxis2Placement</c>: там ось Y
+    /// выводится как Z × X, то есть тройка осей всегда правая. Записать «ближайший» поворот
+    /// значило бы отдать пользователю правдоподобный, но неверный файл, поэтому режим
+    /// доступен только для сравнения центров в таблице.
+    /// </remarks>
+    public string? ModeProblem => TransformMode == TransformMode.MirrorDiagonal
+        ? "Отражение относительно диагонали нельзя записать в размещение: в IfcAxis2Placement " +
+          "тройка осей всегда правая. Режим доступен только для сравнения центров; " +
+          "для зеркального результата нужна правка геометрии."
+        : null;
 
     /// <summary>Файл выбран.</summary>
     public bool HasFile => !string.IsNullOrWhiteSpace(SourcePath);
@@ -146,6 +192,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>
+    /// Вывод диагностики одной строкой. Показывается в сводке до того, как пользователь
+    /// нажмёт «Применить»: если геометрия задана в мировых координатах, правка размещения
+    /// ничего не изменит, и знать об этом нужно заранее.
+    /// </summary>
+    public string? StructureVerdict => Structure is { ProxiesFound: > 0 } structure ? structure.VerdictLine : null;
+
     /// <summary>Строки панели сводки.</summary>
     public IReadOnlyList<string> SummaryLines
     {
@@ -160,7 +213,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 $"Всего сущностей: {report.TotalEntities:N0}",
                 $"Найдено IfcBuildingElementProxy: {report.ProxiesFound:N0}",
                 $"Будет изменено: {report.WillChange:N0}",
-                $"Обработано без изменений (X = Y): {report.Processable - report.WillChange:N0}",
                 $"Пропущено: {report.Skipped:N0}",
             };
 
@@ -173,9 +225,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             if (report.PlacementsCloned > 0)
                 lines.Add($"Клонировано размещений: {report.PlacementsCloned:N0}");
             if (report.Swapped > 0)
-                lines.Add($"Обменено координат: {report.Swapped:N0}");
+                lines.Add($"Изменено объектов: {report.Swapped:N0}");
             if (report.DerivedTypesFound.Count > 0)
                 lines.Add($"Наследники прокси в выборке: {string.Join(", ", report.DerivedTypesFound)}");
+
+            if (StructureVerdict is { } verdict)
+                lines.Add($"Диагностика: {verdict}");
 
             return lines;
         }
@@ -210,6 +265,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             var progress = CreateProgress();
             _session = await IfcSwapSession.OpenAsync(path, progress, token);
             Report = _session.Report;
+            Structure = _session.Structure;
             RebuildRows();
 
             StatusMessage = Report.ProxiesFound == 0
@@ -241,17 +297,23 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         await RunAsync(async token =>
         {
-            var report = await _session.ApplyAndSaveAsync(outputPath, CreateProgress(), token);
+            var report = await _session.ApplyAndSaveAsync(
+                outputPath, TransformMode, RotationDirection, CreateProgress(), token);
+
             Report = report;
             RebuildRows();
             IsApplied = true;
-            StatusMessage = $"Сохранено: {outputPath}. Обменено объектов: {report.Swapped:N0}.";
+
+            var failed = report.Items.Count(i => i.Status == SwapStatus.Failed);
+            StatusMessage = failed == 0
+                ? $"Сохранено: {outputPath}. Изменено объектов: {report.Swapped:N0}."
+                : $"Сохранено: {outputPath}. Изменено объектов: {report.Swapped:N0}, с ошибкой: {failed:N0}.";
         }, "Не удалось применить правку");
     }
 
     private bool CanApply() =>
         IsIdle && _session is not null && !IsApplied &&
-        Report is { CanSave: true } && OutputPathProblem is null;
+        Report is { CanSave: true } && OutputPathProblem is null && ModeProblem is null;
 
     /// <summary>Выбрать другой путь сохранения.</summary>
     [RelayCommand(CanExecute = nameof(IsIdle))]
@@ -282,7 +344,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         try
         {
-            new ReportWriter().Write(report, path);
+            new ReportWriter().Write(report, path, TransformMode, RotationDirection);
             StatusMessage = $"Отчёт сохранён: {path}";
         }
         catch (Exception ex)
@@ -292,6 +354,28 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     private bool CanExportReport() => IsIdle && Report is not null;
+
+    /// <summary>Показать диагностику структуры файла в отдельном окне.</summary>
+    [RelayCommand(CanExecute = nameof(CanShowDiagnostics))]
+    private void ShowDiagnostics()
+    {
+        if (Structure is not { } structure)
+            return;
+
+        var suggested = SourcePath is null
+            ? "diagnostics.txt"
+            : Path.Combine(
+                Path.GetDirectoryName(Path.GetFullPath(SourcePath)) ?? string.Empty,
+                Path.GetFileNameWithoutExtension(SourcePath) + "_diagnostics.txt");
+
+        _dialogs.ShowText($"Диагностика файла — {SourceFileName}", BuildDiagnosticsText(structure), suggested);
+    }
+
+    private bool CanShowDiagnostics() => IsIdle && Structure is not null;
+
+    /// <summary>Текст диагностики — вынесен отдельно, чтобы его можно было проверить тестом.</summary>
+    public string BuildDiagnosticsText(StructureProbeReport structure) =>
+        new StructureProbeWriter().Build(structure);
 
     /// <summary>Отменить текущую операцию.</summary>
     [RelayCommand(CanExecute = nameof(IsBusy))]
@@ -356,8 +440,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
 
         foreach (var item in report.Items)
-            Rows.Add(new ProxyRowViewModel(item));
+            Rows.Add(new ProxyRowViewModel(item, TransformMode, RotationDirection));
     }
+
+    /// <summary>Смена режима меняет только предпросмотр центров — модель не трогается.</summary>
+    partial void OnTransformModeChanged(TransformMode value) => RebuildRows();
+
+    partial void OnRotationDirectionChanged(RotationDirection value) => RebuildRows();
 
     private void ShowError(string title, Exception exception)
     {
@@ -371,6 +460,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _session?.Dispose();
         _session = null;
         Report = null;
+        Structure = null;
         Rows.Clear();
     }
 

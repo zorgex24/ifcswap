@@ -23,6 +23,7 @@ public sealed class IfcAnalyzer
         IModel model,
         CartesianPointUsageIndex usageIndex,
         string sourcePath = "",
+        ProxyGeometryIndex? geometry = null,
         IProgress<SwapProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
@@ -41,7 +42,7 @@ public sealed class IfcAnalyzer
             cancellationToken.ThrowIfCancellationRequested();
             index++;
 
-            items.Add(Describe(model, proxy, index, usageIndex));
+            items.Add(Describe(model, proxy, index, usageIndex, geometry?.Get(proxy.EntityLabel)));
 
             if (progress is not null && (index % 200 == 0 || index == proxies.Count))
             {
@@ -68,7 +69,8 @@ public sealed class IfcAnalyzer
         IModel model,
         IIfcBuildingElementProxy proxy,
         int index,
-        CartesianPointUsageIndex usageIndex)
+        CartesianPointUsageIndex usageIndex,
+        ProxyGeometryInfo? geometry)
     {
         var placement = proxy.ObjectPlacement;
         var is2D = (placement as IIfcLocalPlacement)?.RelativePlacement is IIfcAxis2Placement2D;
@@ -82,6 +84,8 @@ public sealed class IfcAnalyzer
             IfcType = model.Metadata.ExpressType(proxy).ExpressName,
             Is2D = is2D,
         };
+
+        var geometryProblem = FillGeometry(info, geometry);
 
         switch (placement)
         {
@@ -97,13 +101,62 @@ public sealed class IfcAnalyzer
 
             case IIfcLocalPlacement local:
                 DescribeLocalPlacement(local, info, usageIndex);
-                return info;
+                break;
 
             default:
                 info.Status = SwapStatus.UnsupportedPlacement;
                 info.AddNote($"Тип размещения {model.Metadata.ExpressType((IPersistEntity)placement).ExpressName} не поддерживается");
                 return info;
         }
+
+        // Проблемы размещения важнее: если объект и так не обрабатывается, причину не подменяем.
+        if (info.Status == SwapStatus.Ready && geometryProblem is { } problem)
+            info.Status = problem;
+
+        return info;
+    }
+
+    /// <summary>
+    /// Габарит и геометрический центр объекта.
+    /// </summary>
+    /// <returns>
+    /// Статус-препятствие, если центр посчитать не по чему: по второму заданию правка идёт
+    /// от геометрического центра, поэтому без него объект не обрабатывается.
+    /// </returns>
+    private static SwapStatus? FillGeometry(ProxyPlacementInfo info, ProxyGeometryInfo? geometry)
+    {
+        if (geometry is null || !geometry.HasRepresentation)
+        {
+            info.BoundsSource = BoundsSource.None;
+            info.AddNote(geometry is null
+                ? "Геометрия объекта не проанализирована"
+                : string.Join("; ", geometry.Notes));
+            return SwapStatus.NoGeometry;
+        }
+
+        info.Center = geometry.GlobalCenter;
+        info.LocalCenter = geometry.LocalCenter;
+        info.CenterOffset = geometry.CenterOffset;
+        info.BoundsSource = geometry.Source;
+        info.BoundsAccuracy = geometry.Accuracy;
+
+        // Причины, по которым габарит неточен или не собран, пользователь должен видеть
+        // в той же строке таблицы, что и сам центр.
+        foreach (var note in geometry.Notes)
+            info.AddNote(note);
+
+        if (geometry.LocalBounds is not null)
+            return null;
+
+        if (geometry.UnsupportedTypes.Count > 0)
+        {
+            info.AddNote("Не разобраны типы геометрии: " + string.Join(", ",
+                geometry.UnsupportedTypes.Select(t => $"{t.Key} — {t.Value}")));
+            return SwapStatus.GeometryNotSupported;
+        }
+
+        info.AddNote("Габарит представления пуст — центр посчитать не по чему");
+        return SwapStatus.NoGeometry;
     }
 
     /// <summary>Разбор <c>IfcLocalPlacement</c>: точка вставки, координаты, необходимость клонирования.</summary>
@@ -151,31 +204,26 @@ public sealed class IfcAnalyzer
         info.X = x;
         info.Y = y;
         info.Z = z;
-        info.NewX = y;
-        info.NewY = x;
 
         var parentChain = PlacementMath.GetParentChainMatrix(local);
         info.GlobalBefore = PlacementMath.ToGlobal(parentChain, x, y, z ?? 0d);
-        info.GlobalAfter = PlacementMath.ToGlobal(parentChain, y, x, z ?? 0d);
+
+        // Матрицы сохраняются для пересчёта размещения: L' = M' · P⁻¹.
+        info.ParentMatrix = parentChain;
+        info.PlacementMatrix = PlacementMath.GetChainMatrix(local);
 
         info.PointIsShared = usageIndex.IsShared(location);
-        info.Status = CoordinateComparison.AreEqual(x, y) ? SwapStatus.NoChange : SwapStatus.Ready;
+        info.Status = SwapStatus.Ready;
 
-        if (info.Status == SwapStatus.NoChange)
-            info.AddNote("X и Y совпадают — координаты не изменятся");
-
-        DescribeSharingNotes(local, location, info, usageIndex, parentChain);
+        DescribeSharingNotes(local, location, info, usageIndex);
     }
 
-    /// <summary>
-    /// Заранее предупредить пользователя о клонировании и о расхождении глобальных координат.
-    /// </summary>
+    /// <summary>Заранее предупредить пользователя о клонировании общих сущностей размещения.</summary>
     private static void DescribeSharingNotes(
         IIfcLocalPlacement local,
         IIfcCartesianPoint location,
         ProxyPlacementInfo info,
-        CartesianPointUsageIndex usageIndex,
-        XbimMatrix3D parentChain)
+        CartesianPointUsageIndex usageIndex)
     {
         var localShared = usageIndex.IsShared(local);
         var axisShared = usageIndex.IsShared(local.RelativePlacement as IPersistEntity);
@@ -186,15 +234,5 @@ public sealed class IfcAnalyzer
             info.AddNote($"IfcAxis2Placement #{((IPersistEntity)local.RelativePlacement!).EntityLabel} используется совместно — будет создана копия");
         else if (info.PointIsShared)
             info.AddNote($"Ссылок на точку #{location.EntityLabel}: {usageIndex.GetReferenceCount(location.EntityLabel)} — будет создана новая");
-
-        if (info.Status != SwapStatus.Ready || parentChain.IsIdentity)
-            return;
-
-        // Обмен применяется к локальным координатам; в повёрнутой/смещённой системе
-        // глобальный результат не равен простой перестановке глобальных X и Y.
-        var before = info.GlobalBefore!.Value;
-        var after = info.GlobalAfter!.Value;
-        if (!CoordinateComparison.AreEqual(after.X, before.Y) || !CoordinateComparison.AreEqual(after.Y, before.X))
-            info.AddNote("Вложенное размещение: глобальные X/Y после обмена не являются простой перестановкой");
     }
 }

@@ -1,3 +1,5 @@
+using Xbim.Common.Geometry;
+
 namespace IfcXySwap.Core.Models;
 
 /// <summary>
@@ -48,6 +50,40 @@ public sealed class ProxyPlacementInfo
     /// </summary>
     public GlobalCoordinates? GlobalAfter { get; set; }
 
+    /// <summary>
+    /// Геометрический центр объекта — центр локального габарита (AABB) представления,
+    /// переведённый в глобальные координаты полной матрицей размещения.
+    /// </summary>
+    /// <remarks>
+    /// Заполняется по второму заданию и на статус объекта не влияет: обмен точки вставки
+    /// работает по прежним правилам, центры пока только показываются.
+    /// </remarks>
+    public GlobalCoordinates? Center { get; set; }
+
+    /// <summary>Геометрический центр после применённой правки; до правки — <c>null</c>.</summary>
+    public GlobalCoordinates? CenterAfter { get; set; }
+
+    /// <summary>Центр локального габарита — он же смещение геометрии от точки вставки.</summary>
+    public GlobalCoordinates? LocalCenter { get; set; }
+
+    /// <summary>Расстояние от точки вставки до центра геометрии.</summary>
+    public double? CenterOffset { get; set; }
+
+    /// <summary>Откуда взят габарит: Body, первое представление, готовый IfcBoundingBox.</summary>
+    public BoundsSource BoundsSource { get; set; }
+
+    /// <summary>Точность габарита: точно или приближённо.</summary>
+    public BoundsAccuracy BoundsAccuracy { get; set; } = BoundsAccuracy.Exact;
+
+    /// <summary>
+    /// Полная матрица размещения объекта <c>M</c> — собственное звено плюс вся цепочка
+    /// <c>PlacementRelTo</c>. Нужна, чтобы посчитать новое локальное размещение <c>L' = M' · P⁻¹</c>.
+    /// </summary>
+    public XbimMatrix3D? PlacementMatrix { get; set; }
+
+    /// <summary>Матрица родительской цепочки <c>P</c> — без собственного звена объекта.</summary>
+    public XbimMatrix3D? ParentMatrix { get; set; }
+
     /// <summary>Текущий статус объекта.</summary>
     public SwapStatus Status { get; set; }
 
@@ -83,3 +119,17 @@ public sealed class ProxyPlacementInfo
 
 /// <summary>Точка в глобальной системе координат модели.</summary>
 public readonly record struct GlobalCoordinates(double X, double Y, double Z);
+
+/// <summary>Направление оси размещения — <c>Axis</c> или <c>RefDirection</c>.</summary>
+public readonly record struct Direction3(double X, double Y, double Z)
+{
+    /// <summary>Ось Z по умолчанию, если <c>Axis</c> в файле не задана.</summary>
+    public static Direction3 DefaultAxis => new(0, 0, 1);
+
+    /// <summary>Ось X по умолчанию, если <c>RefDirection</c> в файле не задано.</summary>
+    public static Direction3 DefaultRefDirection => new(1, 0, 0);
+
+    /// <summary>Совпадает ли направление с заданным с точностью до 1e-9.</summary>
+    public bool IsSameAs(Direction3 other) =>
+        Math.Abs(X - other.X) < 1e-9 && Math.Abs(Y - other.Y) < 1e-9 && Math.Abs(Z - other.Z) < 1e-9;
+}

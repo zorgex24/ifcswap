@@ -9,8 +9,14 @@ public enum SwapStage
     /// <summary>Построение обратного индекса ссылок на точки и размещения.</summary>
     Indexing,
 
+    /// <summary>Обход представлений: габариты и центры геометрии.</summary>
+    Measuring,
+
     /// <summary>Разбор размещений прокси.</summary>
     Analyzing,
+
+    /// <summary>Диагностика структуры файла: размещения, представления, габариты.</summary>
+    Probing,
 
     /// <summary>Правка координат в транзакции.</summary>
     Applying,
@@ -33,7 +39,9 @@ public readonly record struct SwapProgress(SwapStage Stage, int? Percent, string
     {
         SwapStage.Opening => "Открытие файла",
         SwapStage.Indexing => "Индексация ссылок",
+        SwapStage.Measuring => "Габариты геометрии",
         SwapStage.Analyzing => "Анализ размещений",
+        SwapStage.Probing => "Диагностика структуры",
         SwapStage.Applying => "Применение правки",
         SwapStage.Saving => "Сохранение файла",
         SwapStage.Done => "Готово",

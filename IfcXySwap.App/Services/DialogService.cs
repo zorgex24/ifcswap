@@ -39,6 +39,17 @@ public sealed class DialogService : IDialogService
     public void ShowInfo(string title, string message) =>
         MessageBox.Show(message, title, MessageBoxButton.OK, MessageBoxImage.Information);
 
+    /// <inheritdoc />
+    public void ShowText(string title, string content, string suggestedFileName)
+    {
+        var window = new DiagnosticsWindow(title, content, suggestedFileName)
+        {
+            Owner = Application.Current?.MainWindow,
+        };
+
+        window.ShowDialog();
+    }
+
     private static string? PickSaveTarget(string title, string filter, string defaultExtension, string suggestedPath)
     {
         var dialog = new SaveFileDialog

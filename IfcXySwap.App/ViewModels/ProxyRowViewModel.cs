@@ -1,5 +1,6 @@
 using System.Globalization;
 using IfcXySwap.Core.Models;
+using IfcXySwap.Core.Services;
 
 namespace IfcXySwap.App.ViewModels;
 
@@ -11,9 +12,31 @@ public sealed class ProxyRowViewModel
 {
     private const string NumberFormat = "0.######";
 
-    public ProxyRowViewModel(ProxyPlacementInfo source)
+    public ProxyRowViewModel(
+        ProxyPlacementInfo source,
+        TransformMode mode = TransformMode.SwapCentersRotateShape,
+        RotationDirection direction = RotationDirection.CounterClockwise)
     {
         ArgumentNullException.ThrowIfNull(source);
+
+        // До правки колонки «после» показывают предпросмотр выбранного режима, после правки —
+        // фактически записанные значения. Считает их один и тот же планировщик, поэтому
+        // предпросмотр и результат не расходятся.
+        var plan = source.NewX is null ? PlacementPlanner.Plan(source, mode, direction) : null;
+
+        var newCenter = source.CenterAfter
+                        ?? (source.Center is { } center ? CenterTransform.Apply(center, mode, direction) : null);
+
+        CenterX = Format(source.Center?.X);
+        CenterY = Format(source.Center?.Y);
+        CenterZ = Format(source.Center?.Z);
+        NewCenterX = Format(newCenter?.X);
+        NewCenterY = Format(newCenter?.Y);
+        CenterOffset = Format(source.CenterOffset);
+        BoundsSource = Describe(source.BoundsSource);
+        BoundsAccuracy = source.BoundsSource == Core.Models.BoundsSource.None
+            ? "—"
+            : Describe(source.BoundsAccuracy);
 
         Index = source.Index;
         EntityLabel = source.EntityLabel;
@@ -23,10 +46,10 @@ public sealed class ProxyRowViewModel
         X = Format(source.X);
         Y = Format(source.Y);
         Z = Format(source.Z);
-        NewX = Format(source.NewX);
-        NewY = Format(source.NewY);
+        NewX = Format(source.NewX ?? plan?.Location.X);
+        NewY = Format(source.NewY ?? plan?.Location.Y);
         GlobalBefore = Format(source.GlobalBefore);
-        GlobalAfter = Format(source.GlobalAfter);
+        GlobalAfter = Format(source.GlobalAfter ?? plan?.GlobalLocation);
         Status = source.Status.ToDisplayString();
         Note = source.Note;
         IsSkipped = !source.Status.IsProcessable() && source.Status != SwapStatus.Swapped;
@@ -69,6 +92,30 @@ public sealed class ProxyRowViewModel
     /// <summary>Глобальные координаты после обмена локальных X и Y.</summary>
     public string GlobalAfter { get; }
 
+    /// <summary>Глобальный геометрический центр по X.</summary>
+    public string CenterX { get; }
+
+    /// <summary>Глобальный геометрический центр по Y.</summary>
+    public string CenterY { get; }
+
+    /// <summary>Глобальный геометрический центр по Z.</summary>
+    public string CenterZ { get; }
+
+    /// <summary>Центр по X после преобразования в выбранном режиме.</summary>
+    public string NewCenterX { get; }
+
+    /// <summary>Центр по Y после преобразования в выбранном режиме.</summary>
+    public string NewCenterY { get; }
+
+    /// <summary>Насколько центр геометрии отстоит от точки вставки.</summary>
+    public string CenterOffset { get; }
+
+    /// <summary>Откуда взят габарит.</summary>
+    public string BoundsSource { get; }
+
+    /// <summary>Точность габарита.</summary>
+    public string BoundsAccuracy { get; }
+
     /// <summary>Статус для отображения.</summary>
     public string Status { get; }
 
@@ -80,6 +127,17 @@ public sealed class ProxyRowViewModel
 
     /// <summary>При правке произошла ошибка.</summary>
     public bool IsFailed { get; }
+
+    private static string Describe(BoundsSource source) => source switch
+    {
+        Core.Models.BoundsSource.Body => "Body",
+        Core.Models.BoundsSource.BoundingBox => "IfcBoundingBox",
+        Core.Models.BoundsSource.FirstAvailable => "первое представление",
+        _ => "нет",
+    };
+
+    private static string Describe(BoundsAccuracy accuracy) =>
+        accuracy == Core.Models.BoundsAccuracy.Exact ? "точно" : "приближённо";
 
     /// <summary>Числа выводятся в инвариантной культуре — так же, как они уйдут в CSV.</summary>
     private static string Format(double? value) =>

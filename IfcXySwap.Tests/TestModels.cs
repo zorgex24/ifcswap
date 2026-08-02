@@ -114,6 +114,76 @@ internal static class TestModels
         return product;
     }
 
+    /// <summary>
+    /// Коробчатая геометрия объекта. Нужна почти каждому прокси: правка по второму заданию
+    /// идёт от геометрического центра, без представления объект не обрабатывается.
+    /// </summary>
+    /// <remarks>
+    /// Коробка строится двумя гранями — для габарита этого достаточно, замкнутое тело
+    /// в тестах ни на что не влияет.
+    /// </remarks>
+    public static void AttachBox(
+        IfcStore model,
+        dynamic product,
+        double minX = -0.5, double minY = -0.5, double minZ = -0.5,
+        double maxX = 0.5, double maxY = 0.5, double maxZ = 0.5)
+    {
+        var bottom = NewFace(model,
+            NewPoint(model, minX, minY, minZ), NewPoint(model, maxX, minY, minZ),
+            NewPoint(model, maxX, maxY, minZ), NewPoint(model, minX, maxY, minZ));
+
+        var top = NewFace(model,
+            NewPoint(model, minX, minY, maxZ), NewPoint(model, maxX, minY, maxZ),
+            NewPoint(model, maxX, maxY, maxZ), NewPoint(model, minX, maxY, maxZ));
+
+        var shell = New(model, "IfcClosedShell");
+        shell.CfsFaces.Add(bottom);
+        shell.CfsFaces.Add(top);
+
+        var brep = New(model, "IfcFacetedBrep");
+        brep.Outer = shell;
+
+        product.Representation = NewShape(model, "Body", "Brep", brep);
+    }
+
+    /// <summary>Прокси с коробкой вокруг локального нуля — самый частый случай в тестах.</summary>
+    public static dynamic NewBoxProxy(IfcStore model, string name, dynamic? objectPlacement = null)
+    {
+        var proxy = NewProxy(model, name, objectPlacement);
+        AttachBox(model, proxy);
+        return proxy;
+    }
+
+    /// <summary>Грань из одного замкнутого контура.</summary>
+    public static dynamic NewFace(IfcStore model, params dynamic[] points)
+    {
+        var loop = New(model, "IfcPolyLoop");
+        foreach (var point in points)
+            loop.Polygon.Add(point);
+
+        var bound = New(model, "IfcFaceOuterBound");
+        bound.Bound = loop;
+        bound.Orientation = true;
+
+        var face = New(model, "IfcFace");
+        face.Bounds.Add(bound);
+        return face;
+    }
+
+    /// <summary>Представление объекта с заданными идентификатором и типом.</summary>
+    public static dynamic NewShape(IfcStore model, string identifier, string type, params dynamic[] items)
+    {
+        var representation = New(model, "IfcShapeRepresentation");
+        representation.RepresentationIdentifier = identifier;
+        representation.RepresentationType = type;
+        foreach (var item in items)
+            representation.Items.Add(item);
+
+        var shape = New(model, "IfcProductDefinitionShape");
+        shape.Representations.Add(representation);
+        return shape;
+    }
+
     /// <summary>Полилиния — ссылка на точки из геометрии, а не из размещения.</summary>
     public static dynamic NewPolyline(IfcStore model, params dynamic[] points)
     {

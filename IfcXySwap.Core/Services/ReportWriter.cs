@@ -18,11 +18,17 @@ public sealed class ReportWriter
         "X", "Y", "Z", "X→", "Y→",
         "Глобальные до X", "Глобальные до Y", "Глобальные до Z",
         "Глобальные после X", "Глобальные после Y", "Глобальные после Z",
+        "Центр X", "Центр Y", "Центр Z", "Центр X→", "Центр Y→",
+        "Смещение центра", "Источник габарита", "Точность габарита",
         "Статус", "Note",
     ];
 
     /// <summary>Записать отчёт в файл.</summary>
-    public void Write(SwapReport report, string path)
+    public void Write(
+        SwapReport report,
+        string path,
+        TransformMode mode = TransformMode.SwapCentersRotateShape,
+        RotationDirection direction = RotationDirection.CounterClockwise)
     {
         ArgumentNullException.ThrowIfNull(report);
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
@@ -32,11 +38,17 @@ public sealed class ReportWriter
             Directory.CreateDirectory(directory);
 
         // UTF-8 именно с BOM: без него Excel читает файл в системной кодировке.
-        File.WriteAllText(path, Build(report), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+        File.WriteAllText(path, Build(report, mode, direction), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
     }
 
-    /// <summary>Сформировать содержимое CSV.</summary>
-    public string Build(SwapReport report)
+    /// <summary>
+    /// Сформировать содержимое CSV. Колонки центров считаются для выбранного режима —
+    /// того же, что показан в таблице.
+    /// </summary>
+    public string Build(
+        SwapReport report,
+        TransformMode mode = TransformMode.SwapCentersRotateShape,
+        RotationDirection direction = RotationDirection.CounterClockwise)
     {
         ArgumentNullException.ThrowIfNull(report);
 
@@ -45,8 +57,14 @@ public sealed class ReportWriter
 
         foreach (var item in report.Items)
         {
+            // До правки колонки «после» — предпросмотр режима, после правки — записанные значения.
+            var plan = item.NewX is null ? PlacementPlanner.Plan(item, mode, direction) : null;
+
             var before = item.GlobalBefore;
-            var after = item.GlobalAfter;
+            var after = item.GlobalAfter ?? plan?.GlobalLocation;
+            var center = item.Center;
+            var newCenter = item.CenterAfter
+                            ?? (center is { } value ? CenterTransform.Apply(value, mode, direction) : null);
 
             var fields = new[]
             {
@@ -58,14 +76,22 @@ public sealed class ReportWriter
                 Number(item.X),
                 Number(item.Y),
                 Number(item.Z),
-                Number(item.NewX),
-                Number(item.NewY),
+                Number(item.NewX ?? plan?.Location.X),
+                Number(item.NewY ?? plan?.Location.Y),
                 Number(before?.X),
                 Number(before?.Y),
                 Number(before?.Z),
                 Number(after?.X),
                 Number(after?.Y),
                 Number(after?.Z),
+                Number(center?.X),
+                Number(center?.Y),
+                Number(center?.Z),
+                Number(newCenter?.X),
+                Number(newCenter?.Y),
+                Number(item.CenterOffset),
+                Describe(item.BoundsSource),
+                item.BoundsSource == BoundsSource.None ? string.Empty : Describe(item.BoundsAccuracy),
                 item.Status.ToDisplayString(),
                 item.Note,
             };
@@ -75,6 +101,17 @@ public sealed class ReportWriter
 
         return builder.ToString();
     }
+
+    private static string Describe(BoundsSource source) => source switch
+    {
+        BoundsSource.Body => "Body",
+        BoundsSource.BoundingBox => "IfcBoundingBox",
+        BoundsSource.FirstAvailable => "первое представление",
+        _ => "нет",
+    };
+
+    private static string Describe(BoundsAccuracy accuracy) =>
+        accuracy == BoundsAccuracy.Exact ? "точно" : "приближённо";
 
     /// <summary>Число в инвариантной культуре; пустая ячейка для отсутствующего значения.</summary>
     private static string Number(double? value) =>

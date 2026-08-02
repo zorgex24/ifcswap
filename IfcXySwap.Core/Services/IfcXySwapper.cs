@@ -7,23 +7,31 @@ using Xbim.IO;
 namespace IfcXySwap.Core.Services;
 
 /// <summary>
-/// Применение обмена X/Y к точкам вставки прокси и сохранение результата в новый файл.
+/// Пересчёт размещений объектов под выбранный режим и сохранение результата в новый файл.
 /// </summary>
+/// <remarks>
+/// Раздел 3.2 второго задания: правится только размещение, геометрия представления не трогается.
+/// Новое локальное размещение <c>L' = M' · P⁻¹</c> раскладывается на <c>Location</c>, <c>Axis</c>
+/// и <c>RefDirection</c>; направления записываются явно, иначе поворот в файл не попадёт.
+///
+/// Правило первого задания про общие сущности здесь только строже: клонируются
+/// <c>IfcLocalPlacement</c>, <c>IfcAxis2Placement</c>, <c>IfcCartesianPoint</c> и <c>IfcDirection</c>,
+/// если на них ссылается больше одного объекта.
+/// </remarks>
 public sealed class IfcXySwapper
 {
     /// <summary>
-    /// Обменять локальные X и Y у всех обрабатываемых объектов отчёта.
+    /// Применить преобразование ко всем обрабатываемым объектам отчёта.
     /// Изменения выполняются в одной транзакции; при ошибке она откатывается целиком.
     /// </summary>
-    /// <returns>
-    /// Число успешно обработанных объектов, включая те, у которых X == Y
-    /// и результат совпал с исходным. Число реально изменившихся — в <c>SwapReport.Swapped</c>.
-    /// </returns>
+    /// <returns>Число объектов, размещение которых было переписано.</returns>
     /// <exception cref="NotSupportedException">Схема модели не поддерживается.</exception>
     public int Apply(
         IfcStore model,
         IReadOnlyList<ProxyPlacementInfo> items,
         CartesianPointUsageIndex usageIndex,
+        TransformMode mode = TransformMode.SwapCentersRotateShape,
+        RotationDirection direction = RotationDirection.CounterClockwise,
         IProgress<SwapProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
@@ -38,11 +46,11 @@ public sealed class IfcXySwapper
         if (targets.Count == 0)
             return 0;
 
-        var swapped = 0;
+        var changed = 0;
         var processed = 0;
 
         // Вне транзакции xBIM не пропустит запись.
-        using var transaction = model.BeginTransaction("Swap X/Y for proxies");
+        using var transaction = model.BeginTransaction("Transform proxy placements");
 
         foreach (var item in targets)
         {
@@ -51,8 +59,8 @@ public sealed class IfcXySwapper
 
             try
             {
-                if (SwapSingle(model, factory, usageIndex, item))
-                    swapped++;
+                if (TransformSingle(model, factory, usageIndex, item, mode, direction))
+                    changed++;
             }
             catch (Exception ex)
             {
@@ -69,24 +77,36 @@ public sealed class IfcXySwapper
         }
 
         transaction.Commit();
-        return swapped;
+        return changed;
     }
 
-    /// <summary>
-    /// Правка одного объекта.
-    /// </summary>
-    /// <remarks>
-    /// Ключевое правило: сущность, на которую ссылается кто-то ещё, не мутируется, а копируется.
-    /// Решение каскадное — если копируется звено цепочки, то и всё, что ниже него, тоже:
-    /// клон <c>IfcLocalPlacement</c>, указывающий на общий <c>IfcAxis2Placement</c>, сдвинул бы чужие объекты
-    /// ровно так же, как прямая мутация.
-    /// </remarks>
-    private static bool SwapSingle(
+    /// <summary>Правка размещения одного объекта.</summary>
+    private static bool TransformSingle(
         IfcStore model,
         ISchemaEntityFactory factory,
         CartesianPointUsageIndex usageIndex,
-        ProxyPlacementInfo item)
+        ProxyPlacementInfo item,
+        TransformMode mode,
+        RotationDirection direction)
     {
+        if (PlacementPlanner.Plan(item, mode, direction) is not { } plan)
+        {
+            item.Status = SwapStatus.Failed;
+            item.AddNote("Нет данных для пересчёта размещения: не посчитан центр или матрицы");
+            return false;
+        }
+
+        // Отражение (определитель −1) записать в размещение нельзя: в IfcAxis2Placement
+        // ось Y выводится как Z × X, то есть тройка всегда правая. Запись «ближайшего»
+        // поворота дала бы неверный, но правдоподобный файл — этого лучше не делать.
+        if (!plan.IsRightHanded)
+        {
+            item.Status = SwapStatus.Failed;
+            item.AddNote("Отражение нельзя записать в IfcAxis2Placement: тройка осей там всегда правая. " +
+                         "Для зеркального результата нужен режим правки геометрии");
+            return false;
+        }
+
         if (model.Instances[item.EntityLabel] is not IIfcBuildingElementProxy proxy)
         {
             item.Status = SwapStatus.Failed;
@@ -116,99 +136,130 @@ public sealed class IfcXySwapper
             return false;
         }
 
-        var coordinateCount = location.Coordinates.Count;
-        if (coordinateCount < 2)
-        {
-            item.Status = SwapStatus.Failed;
-            item.AddNote("У точки вставки меньше двух координат");
-            return false;
-        }
+        var is2D = axisPlacement is IIfcAxis2Placement2D;
 
-        var oldX = (double)location.X;
-        var oldY = (double)location.Y;
-        double? z = coordinateCount >= 3 ? (double)location.Z : null;
-
+        // Решение о клонировании каскадное: копия верхнего звена обязывает скопировать и всё,
+        // что ниже, иначе правка достанется чужим объектам.
         var cloneLocalPlacement = usageIndex.IsShared(local);
         var cloneAxisPlacement = cloneLocalPlacement || usageIndex.IsShared(axisPlacement as IPersistEntity);
         var clonePoint = cloneAxisPlacement || usageIndex.IsShared(location);
 
-        // 1. Точка: общая — создаём новую, своя — правим на месте. Z и размерность сохраняются.
-        var targetPoint = location;
+        // 1. Точка вставки.
+        IIfcCartesianPoint targetPoint;
         if (clonePoint)
         {
-            targetPoint = factory.NewCartesianPoint(model, oldY, oldX, z);
+            targetPoint = factory.NewCartesianPoint(
+                model, plan.Location.X, plan.Location.Y, is2D ? null : plan.Location.Z);
             item.PointCloned = true;
         }
         else
         {
-            factory.SetXy(location, oldY, oldX);
+            factory.SetCoordinates(location, plan.Location.X, plan.Location.Y, plan.Location.Z);
+            targetPoint = location;
         }
 
-        // 2. Axis2Placement: Axis и RefDirection переносятся как есть — направления осей не трогаем.
-        var targetAxisPlacement = axisPlacement;
+        // 2. Направления осей. Без явной записи RefDirection поворот в файл не попадёт —
+        // ровно этого не хватало первой версии.
+        var axis = is2D
+            ? null
+            : ResolveDirection(
+                model, factory, usageIndex,
+                (axisPlacement as IIfcAxis2Placement3D)?.Axis,
+                plan.Axis, plan.AxisIsDefault, cloneAxisPlacement, threeDimensional: true, item);
+
+        var refDirection = ResolveDirection(
+            model, factory, usageIndex,
+            axisPlacement switch
+            {
+                IIfcAxis2Placement3D placement3D => placement3D.RefDirection,
+                IIfcAxis2Placement2D placement2D => placement2D.RefDirection,
+                _ => null,
+            },
+            plan.RefDirection, plan.RefDirectionIsDefault, cloneAxisPlacement, threeDimensional: !is2D, item);
+
+        // 3. Размещение: копия или правка на месте.
+        IIfcAxis2Placement targetAxisPlacement;
         if (cloneAxisPlacement)
         {
-            targetAxisPlacement = axisPlacement switch
-            {
-                IIfcAxis2Placement3D placement3D =>
-                    factory.NewAxis2Placement3D(model, targetPoint, placement3D.Axis, placement3D.RefDirection),
-                IIfcAxis2Placement2D placement2D =>
-                    factory.NewAxis2Placement2D(model, targetPoint, placement2D.RefDirection),
-                _ => null,
-            };
-
-            if (targetAxisPlacement is null)
-            {
-                item.Status = SwapStatus.Failed;
-                item.AddNote("Не удалось скопировать IfcAxis2Placement");
-                return false;
-            }
-
+            targetAxisPlacement = is2D
+                ? factory.NewAxis2Placement2D(model, targetPoint, refDirection)
+                : factory.NewAxis2Placement3D(model, targetPoint, axis, refDirection);
             item.AxisPlacementCloned = true;
         }
-        else if (clonePoint)
+        else
         {
             switch (axisPlacement)
             {
                 case IIfcAxis2Placement3D placement3D:
-                    placement3D.Location = targetPoint;
+                    factory.SetPlacement(placement3D, targetPoint, axis, refDirection);
                     break;
                 case IIfcAxis2Placement2D placement2D:
-                    placement2D.Location = targetPoint;
+                    factory.SetPlacement(placement2D, targetPoint, refDirection);
                     break;
             }
+
+            targetAxisPlacement = axisPlacement!;
         }
 
-        // 3. LocalPlacement: родитель (PlacementRelTo) сохраняется — вложенность не меняется.
+        // 4. Собственное звено цепочки: родитель сохраняется — вложенность не меняется.
         if (cloneLocalPlacement)
         {
-            var newLocal = factory.NewLocalPlacement(model, local.PlacementRelTo, targetAxisPlacement!);
+            var newLocal = factory.NewLocalPlacement(model, local.PlacementRelTo, targetAxisPlacement);
             proxy.ObjectPlacement = newLocal;
             item.LocalPlacementCloned = true;
         }
         else if (cloneAxisPlacement)
         {
-            local.RelativePlacement = targetAxisPlacement!;
+            local.RelativePlacement = targetAxisPlacement;
         }
 
-        item.X = oldX;
-        item.Y = oldY;
-        item.Z = z;
-        item.NewX = oldY;
-        item.NewY = oldX;
-
-        // При X == Y объект прошёл штатную обработку, но результат совпадает с исходным —
-        // по ТЗ он остаётся помеченным как NoChange и не попадает в число обменянных.
-        item.Status = CoordinateComparison.AreEqual(oldX, oldY) ? SwapStatus.NoChange : SwapStatus.Swapped;
+        item.NewX = plan.Location.X;
+        item.NewY = plan.Location.Y;
+        item.GlobalAfter = plan.GlobalLocation;
+        item.CenterAfter = plan.GlobalCenter;
+        item.Status = SwapStatus.Swapped;
 
         if (item.PointCloned)
             item.AddNote($"Создана новая IfcCartesianPoint #{((IPersistEntity)targetPoint).EntityLabel}");
         if (item.AxisPlacementCloned)
-            item.AddNote($"Создан новый IfcAxis2Placement #{((IPersistEntity)targetAxisPlacement!).EntityLabel}");
+            item.AddNote($"Создан новый IfcAxis2Placement #{((IPersistEntity)targetAxisPlacement).EntityLabel}");
         if (item.LocalPlacementCloned)
             item.AddNote($"Создан новый IfcLocalPlacement #{proxy.ObjectPlacement!.EntityLabel}");
 
         return true;
+    }
+
+    /// <summary>
+    /// Направление для записи в размещение: существующее правится, общее клонируется,
+    /// отсутствующее создаётся — но только если значение отличается от принятого по умолчанию.
+    /// </summary>
+    private static IIfcDirection? ResolveDirection(
+        IfcStore model,
+        ISchemaEntityFactory factory,
+        CartesianPointUsageIndex usageIndex,
+        IIfcDirection? existing,
+        Direction3 value,
+        bool isDefault,
+        bool forceNew,
+        bool threeDimensional,
+        ProxyPlacementInfo item)
+    {
+        // Значение по умолчанию не записываем: файл остаётся чище, смысл тот же.
+        if (existing is null && isDefault)
+            return null;
+
+        double? z = threeDimensional ? value.Z : null;
+
+        if (existing is null || forceNew || usageIndex.IsShared(existing))
+        {
+            if (existing is not null && !forceNew)
+                item.AddNote($"IfcDirection #{existing.EntityLabel} используется совместно — создана копия");
+
+            return factory.NewDirection(model, value.X, value.Y, z);
+        }
+
+        factory.SetDirectionRatios(existing, value.X, value.Y, z);
+        return existing;
     }
 
     /// <summary>
