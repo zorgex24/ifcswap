@@ -25,7 +25,12 @@ public sealed class StructureProbeWriter
     }
 
     /// <summary>Сформировать текст отчёта.</summary>
-    public string Build(StructureProbeReport report)
+    /// <param name="report">Диагностика структуры, собранная при открытии файла.</param>
+    /// <param name="groups">
+    /// Группы соприкасающихся объектов. Показываются, потому что от них зависит центр поворота:
+    /// неверно собранную группу видно только по составу, и увидеть её надо до правки.
+    /// </param>
+    public string Build(StructureProbeReport report, IReadOnlyList<ProxyGroupInfo>? groups = null)
     {
         ArgumentNullException.ThrowIfNull(report);
 
@@ -48,10 +53,51 @@ public sealed class StructureProbeWriter
         text.AppendLine($"Без геометрии:                     {report.NoGeometryObjects:N0}");
         text.AppendLine();
 
+        AppendGroups(text, groups);
         AppendSummary(text, report);
         AppendItems(text, report);
 
         return text.ToString();
+    }
+
+    /// <summary>Состав групп: что именно будет повёрнуто как одно тело и вокруг какой точки.</summary>
+    private static void AppendGroups(StringBuilder text, IReadOnlyList<ProxyGroupInfo>? groups)
+    {
+        if (groups is null)
+            return;
+
+        var composite = groups.Where(group => !group.IsSingle).ToList();
+
+        text.AppendLine("ГРУППЫ СОПРИКАСАЮЩИХСЯ ОБЪЕКТОВ");
+        text.AppendLine(new string('-', 78));
+
+        if (composite.Count == 0)
+        {
+            text.AppendLine("Соприкасающихся объектов не найдено: каждый объект преобразуется сам по себе,");
+            text.AppendLine("режимы «каждый элемент отдельно» и «группами» дают одинаковый результат.");
+            text.AppendLine();
+            return;
+        }
+
+        text.AppendLine($"Групп больше чем из одного объекта: {composite.Count:N0}; " +
+                        $"объектов в них: {composite.Sum(group => group.Size):N0} из {groups.Sum(group => group.Size):N0}");
+        text.AppendLine("В режиме групп вся группа поворачивается вокруг общего центра, и он же");
+        text.AppendLine("переносится в точку с обменянными X и Y — взаимное расположение сохраняется.");
+        text.AppendLine();
+
+        foreach (var group in composite)
+        {
+            var size = group.Bounds.Size;
+            text.AppendLine($"Группа {group.Index}: объектов {group.Size}");
+            text.AppendLine($"    Состав:        {string.Join(", ", group.MemberLabels.Select(label => "#" + label))}");
+            text.AppendLine($"    Общий габарит: X {group.Bounds.MinX:F6}…{group.Bounds.MaxX:F6}  " +
+                            $"Y {group.Bounds.MinY:F6}…{group.Bounds.MaxY:F6}  " +
+                            $"Z {group.Bounds.MinZ:F6}…{group.Bounds.MaxZ:F6}");
+            text.AppendLine($"    Размер:        ({size.X:F6}; {size.Y:F6}; {size.Z:F6})");
+            text.AppendLine($"    Центр группы:  ({group.Center.X:F6}; {group.Center.Y:F6}; {group.Center.Z:F6})");
+        }
+
+        text.AppendLine();
     }
 
     private static void AppendSummary(StringBuilder text, StructureProbeReport report)

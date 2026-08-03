@@ -23,6 +23,18 @@ public sealed class SwapReport
     /// <summary>Строки отчёта по каждому найденному прокси.</summary>
     public IReadOnlyList<ProxyPlacementInfo> Items { get; init; } = Array.Empty<ProxyPlacementInfo>();
 
+    /// <summary>Группы соприкасающихся объектов, найденные при открытии файла.</summary>
+    public IReadOnlyList<ProxyGroupInfo> Groups { get; init; } = Array.Empty<ProxyGroupInfo>();
+
+    /// <summary>Допуск, с которым построены группы (в единицах длины модели).</summary>
+    public double GroupTolerance { get; init; }
+
+    /// <summary>Групп, объединивших больше одного объекта.</summary>
+    public int MultiMemberGroups => Groups.Count(g => !g.IsSingle);
+
+    /// <summary>Объектов, попавших в группы больше чем из одного элемента.</summary>
+    public int GroupedProxies => Groups.Where(g => !g.IsSingle).Sum(g => g.Size);
+
     /// <summary>Сколько объектов будет обработано (включая <see cref="SwapStatus.NoChange"/>).</summary>
     public int Processable => Items.Count(i => i.Status.IsProcessable());
 

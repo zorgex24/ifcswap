@@ -111,6 +111,19 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private RotationDirection _rotationDirection = RotationDirection.CounterClockwise;
 
+    /// <summary>
+    /// Что считается преобразуемым телом: отдельный объект или группа соприкасающихся.
+    /// </summary>
+    /// <remarks>
+    /// По умолчанию — группами: объекты, собранные встык (отрезки трубы, секции лотка),
+    /// поодиночке разворачиваются каждый вокруг своего центра, и линия рассыпается.
+    /// Для файлов, где каждый объект самостоятелен, режимы дают одинаковый результат —
+    /// группа из одного объекта преобразуется вокруг собственного центра.
+    /// </remarks>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SummaryLines))]
+    private TransformScope _transformScope = TransformScope.Group;
+
     /// <summary>Диагностика структуры файла, собранная при открытии.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SummaryLines))]
@@ -123,6 +136,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>Доступные направления поворота.</summary>
     public IReadOnlyList<RotationDirection> RotationDirections { get; } = Enum.GetValues<RotationDirection>();
+
+    /// <summary>Доступные области преобразования.</summary>
+    public IReadOnlyList<TransformScope> TransformScopes { get; } = Enum.GetValues<TransformScope>();
 
     /// <summary>Направление поворота имеет смысл не во всех режимах.</summary>
     public bool RotationDirectionEnabled => TransformMode.UsesRotationDirection();
@@ -229,12 +245,32 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             if (report.DerivedTypesFound.Count > 0)
                 lines.Add($"Наследники прокси в выборке: {string.Join(", ", report.DerivedTypesFound)}");
 
+            // Группировку пользователь должен видеть до правки: от неё зависит, вокруг чего
+            // повернутся объекты, а неверно собранная группа развернёт их вокруг чужого центра.
+            if (report.MultiMemberGroups > 0)
+            {
+                lines.Add($"Групп соприкасающихся: {report.MultiMemberGroups:N0} " +
+                          $"(объектов в них: {report.GroupedProxies:N0} из {report.ProxiesFound:N0})");
+                lines.Add($"    · размеры групп: {DescribeGroupSizes(report)}");
+            }
+            else if (report.ProxiesFound > 0)
+            {
+                lines.Add("Соприкасающихся объектов не найдено — режимы преобразования равнозначны");
+            }
+
             if (StructureVerdict is { } verdict)
                 lines.Add($"Диагностика: {verdict}");
 
             return lines;
         }
     }
+
+    /// <summary>Сколько групп какого размера нашлось — «3 × 3 объекта, 1 × 5 объектов».</summary>
+    private static string DescribeGroupSizes(SwapReport report) => string.Join(", ", report.Groups
+        .Where(group => !group.IsSingle)
+        .GroupBy(group => group.Size)
+        .OrderByDescending(sizes => sizes.Key)
+        .Select(sizes => $"{sizes.Count()} × по {sizes.Key} объекта"));
 
     /// <summary>Открыть файл через диалог.</summary>
     [RelayCommand(CanExecute = nameof(IsIdle))]
@@ -298,7 +334,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         await RunAsync(async token =>
         {
             var report = await _session.ApplyAndSaveAsync(
-                outputPath, TransformMode, RotationDirection, CreateProgress(), token);
+                outputPath, TransformMode, RotationDirection, CreateProgress(), token, TransformScope);
 
             Report = report;
             RebuildRows();
@@ -344,7 +380,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         try
         {
-            new ReportWriter().Write(report, path, TransformMode, RotationDirection);
+            new ReportWriter().Write(report, path, TransformMode, RotationDirection, TransformScope);
             StatusMessage = $"Отчёт сохранён: {path}";
         }
         catch (Exception ex)
@@ -375,7 +411,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>Текст диагностики — вынесен отдельно, чтобы его можно было проверить тестом.</summary>
     public string BuildDiagnosticsText(StructureProbeReport structure) =>
-        new StructureProbeWriter().Build(structure);
+        new StructureProbeWriter().Build(structure, Report?.Groups);
 
     /// <summary>Отменить текущую операцию.</summary>
     [RelayCommand(CanExecute = nameof(IsBusy))]
@@ -440,13 +476,19 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
 
         foreach (var item in report.Items)
-            Rows.Add(new ProxyRowViewModel(item, TransformMode, RotationDirection));
+            Rows.Add(new ProxyRowViewModel(item, TransformMode, RotationDirection, TransformScope));
     }
 
     /// <summary>Смена режима меняет только предпросмотр центров — модель не трогается.</summary>
     partial void OnTransformModeChanged(TransformMode value) => RebuildRows();
 
     partial void OnRotationDirectionChanged(RotationDirection value) => RebuildRows();
+
+    /// <summary>
+    /// Группы посчитаны при открытии файла, поэтому переключение области преобразования
+    /// пересобирает только строки — файл заново не разбирается.
+    /// </summary>
+    partial void OnTransformScopeChanged(TransformScope value) => RebuildRows();
 
     private void ShowError(string title, Exception exception)
     {

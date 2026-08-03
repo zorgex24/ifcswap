@@ -15,14 +15,24 @@ namespace IfcXySwap.Core.Services;
 /// </remarks>
 public static class CenterTransform
 {
-    /// <summary>Новый центр объекта после преобразования.</summary>
+    /// <summary>Новый центр объекта после преобразования вокруг собственного центра.</summary>
     public static GlobalCoordinates Apply(
         GlobalCoordinates center,
         TransformMode mode,
-        RotationDirection direction = RotationDirection.CounterClockwise)
+        RotationDirection direction = RotationDirection.CounterClockwise) =>
+        Apply(BuildMatrix(center, mode, direction), center);
+
+    /// <summary>
+    /// Новое положение точки под уже построенной матрицей.
+    /// </summary>
+    /// <remarks>
+    /// Нужно для групп: матрица там строится от общего центра группы, а двигать ею приходится
+    /// центр каждого объекта по отдельности. Считать новый центр объекта отдельной формулой
+    /// нельзя — предпросмотр разошёлся бы с правкой.
+    /// </remarks>
+    public static GlobalCoordinates Apply(XbimMatrix3D matrix, GlobalCoordinates point)
     {
-        var matrix = BuildMatrix(center, mode, direction);
-        var moved = matrix.Transform(new XbimPoint3D(center.X, center.Y, center.Z));
+        var moved = matrix.Transform(new XbimPoint3D(point.X, point.Y, point.Z));
         return new GlobalCoordinates(moved.X, moved.Y, moved.Z);
     }
 

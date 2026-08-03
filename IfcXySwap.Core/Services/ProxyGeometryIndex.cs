@@ -1,5 +1,6 @@
 using IfcXySwap.Core.Models;
 using Xbim.Common;
+using Xbim.Common.Geometry;
 using Xbim.Ifc4.Interfaces;
 
 namespace IfcXySwap.Core.Services;
@@ -142,9 +143,35 @@ public sealed class ProxyGeometryIndex
             // координаты полной матрицей размещения, включая собственное звено.
             var matrix = PlacementMath.GetChainMatrix(proxy.ObjectPlacement);
             info.GlobalCenter = PlacementMath.ToGlobal(matrix, center.X, center.Y, center.Z);
+            info.GlobalBounds = ToGlobalBounds(info.LocalBounds!.Value, matrix);
         }
 
         return info;
+    }
+
+    /// <summary>
+    /// Осепараллельная оболочка локального габарита, проведённого через размещение.
+    /// Поворот размещения превращает коробку в наклонённую, поэтому берутся все восемь углов.
+    /// </summary>
+    private static Bounds3D ToGlobalBounds(Bounds3D local, XbimMatrix3D matrix)
+    {
+        double minX = double.MaxValue, minY = double.MaxValue, minZ = double.MaxValue;
+        double maxX = double.MinValue, maxY = double.MinValue, maxZ = double.MinValue;
+
+        foreach (var x in new[] { local.MinX, local.MaxX })
+        foreach (var y in new[] { local.MinY, local.MaxY })
+        foreach (var z in new[] { local.MinZ, local.MaxZ })
+        {
+            var corner = matrix.Transform(new XbimPoint3D(x, y, z));
+            minX = Math.Min(minX, corner.X);
+            minY = Math.Min(minY, corner.Y);
+            minZ = Math.Min(minZ, corner.Z);
+            maxX = Math.Max(maxX, corner.X);
+            maxY = Math.Max(maxY, corner.Y);
+            maxZ = Math.Max(maxZ, corner.Z);
+        }
+
+        return new Bounds3D(minX, minY, minZ, maxX, maxY, maxZ);
     }
 
     private static Dictionary<int, int> BuildRepresentationMapUsageIndex(IModel model)

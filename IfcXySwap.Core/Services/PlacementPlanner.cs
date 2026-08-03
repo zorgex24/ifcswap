@@ -1,4 +1,4 @@
-using IfcXySwap.Core.Models;
+﻿using IfcXySwap.Core.Models;
 using Xbim.Common.Geometry;
 
 namespace IfcXySwap.Core.Services;
@@ -55,32 +55,45 @@ public static class PlacementPlanner
     /// План правки для объекта либо <c>null</c>, если данных не хватает
     /// (нет центра или не разобрано размещение).
     /// </summary>
+    /// <param name="scope">
+    /// Вокруг чего вращать объект: собственного центра или центра его группы.
+    /// В режиме <see cref="TransformScope.Group"/> у всех объектов группы получается одна и
+    /// та же матрица преобразования, поэтому их взаимное расположение не меняется.
+    /// </param>
     public static PlacementPlan? Plan(
         ProxyPlacementInfo item,
         TransformMode mode,
-        RotationDirection direction = RotationDirection.CounterClockwise)
+        RotationDirection direction = RotationDirection.CounterClockwise,
+        TransformScope scope = TransformScope.Group)
     {
         ArgumentNullException.ThrowIfNull(item);
 
         if (item.Center is not { } center ||
+            item.PivotCenter(scope) is not { } pivot ||
             item.PlacementMatrix is not { } placement ||
             item.ParentMatrix is not { } parent)
         {
             return null;
         }
 
-        return Plan(center, placement, parent, mode, direction);
+        return Plan(center, placement, parent, mode, direction, pivot);
     }
 
     /// <summary>Тот же расчёт из готовых матриц — используется правкой и тестами.</summary>
+    /// <param name="center">Геометрический центр самого объекта — его новое положение попадёт в отчёт.</param>
+    /// <param name="pivot">
+    /// Центр преобразования: для одиночного объекта совпадает с <paramref name="center"/>,
+    /// для объекта в группе — центр всей группы.
+    /// </param>
     public static PlacementPlan Plan(
         GlobalCoordinates center,
         XbimMatrix3D placement,
         XbimMatrix3D parent,
         TransformMode mode,
-        RotationDirection direction = RotationDirection.CounterClockwise)
+        RotationDirection direction = RotationDirection.CounterClockwise,
+        GlobalCoordinates? pivot = null)
     {
-        var transform = CenterTransform.BuildMatrix(center, mode, direction);
+        var transform = CenterTransform.BuildMatrix(pivot ?? center, mode, direction);
 
         var newPlacement = placement * transform;
         var newLocal = newPlacement * PlacementMath.InvertRigid(parent);
@@ -89,7 +102,9 @@ public static class PlacementPlanner
         var refDirection = Normalize(new Direction3(newLocal.M11, newLocal.M12, newLocal.M13));
         var axis = Normalize(new Direction3(newLocal.M31, newLocal.M32, newLocal.M33));
 
-        var movedCenter = CenterTransform.Apply(center, mode, direction);
+        // Центр объекта двигается той же матрицей, что и размещение: у группы она построена
+        // от общего центра, поэтому объект уезжает не «в свои» обменянные координаты.
+        var movedCenter = CenterTransform.Apply(transform, center);
 
         return new PlacementPlan(
             Location: Round(new GlobalCoordinates(newLocal.OffsetX, newLocal.OffsetY, newLocal.OffsetZ)),

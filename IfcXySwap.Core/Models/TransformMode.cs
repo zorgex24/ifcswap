@@ -22,6 +22,24 @@ public enum TransformMode
     RotateAboutOrigin,
 }
 
+/// <summary>
+/// Что считается преобразуемым телом: отдельный объект или группа соприкасающихся объектов.
+/// </summary>
+/// <remarks>
+/// Объекты, собранные встык в одну конструкцию (отрезки трубы, секции лотка), поодиночке
+/// поворачивать нельзя: каждый повернётся вокруг своего центра, и линия рассыплется.
+/// В режиме <see cref="Group"/> у всей группы одна матрица преобразования, построенная от
+/// общего центра, — взаимное расположение объектов сохраняется.
+/// </remarks>
+public enum TransformScope
+{
+    /// <summary>Каждый объект преобразуется вокруг собственного геометрического центра.</summary>
+    Element,
+
+    /// <summary>Группа соприкасающихся объектов преобразуется как одно тело.</summary>
+    Group,
+}
+
 /// <summary>Направление поворота на 90°, вид сверху.</summary>
 public enum RotationDirection
 {
@@ -50,6 +68,14 @@ public static class TransformModeExtensions
         RotationDirection.CounterClockwise => "Против часовой",
         RotationDirection.Clockwise => "По часовой",
         _ => direction.ToString(),
+    };
+
+    /// <summary>Название области преобразования.</summary>
+    public static string ToDisplayString(this TransformScope scope) => scope switch
+    {
+        TransformScope.Element => "Каждый элемент отдельно",
+        TransformScope.Group => "Группами соприкасающихся элементов",
+        _ => scope.ToString(),
     };
 
     /// <summary>Зависит ли результат режима от направления поворота.</summary>

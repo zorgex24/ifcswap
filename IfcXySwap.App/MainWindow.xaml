@@ -130,6 +130,17 @@
                                Text="Колонки «→» показывают предпросмотр выбранного режима." />
                 </StackPanel>
 
+                <!-- Область преобразования: объекты встык нужно поворачивать вместе. -->
+                <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                    <TextBlock Text="Преобразовывать:" VerticalAlignment="Center" Margin="0,0,8,0" />
+                    <ComboBox ItemsSource="{Binding TransformScopes}" SelectedItem="{Binding TransformScope}"
+                              ItemTemplate="{StaticResource EnumItemTemplate}"
+                              MinWidth="290" IsEnabled="{Binding IsIdle}" VerticalContentAlignment="Center" />
+
+                    <TextBlock VerticalAlignment="Center" Margin="16,0,0,0" Foreground="#777777"
+                               Text="Группа соприкасающихся объектов поворачивается вокруг общего центра — линия встык не рассыпается." />
+                </StackPanel>
+
                 <TextBlock Text="{Binding ModeProblem}" Foreground="#BB3333" Margin="0,6,0,0" TextWrapping="Wrap"
                            Visibility="{Binding ModeProblem, Converter={StaticResource NullToVisibility}}" />
             </StackPanel>
@@ -172,6 +183,9 @@
                 <DataGridTextColumn Header="Центр Z" Binding="{Binding CenterZ}" Width="95" />
                 <DataGridTextColumn Header="Центр X→" Binding="{Binding NewCenterX}" Width="105" />
                 <DataGridTextColumn Header="Центр Y→" Binding="{Binding NewCenterY}" Width="105" />
+                <DataGridTextColumn Header="Группа" Binding="{Binding Group}" Width="80" />
+                <DataGridTextColumn Header="Центр группы X" Binding="{Binding GroupCenterX}" Width="120" />
+                <DataGridTextColumn Header="Центр группы Y" Binding="{Binding GroupCenterY}" Width="120" />
                 <DataGridTextColumn Header="Смещение центра" Binding="{Binding CenterOffset}" Width="130" />
                 <DataGridTextColumn Header="Источник габарита" Binding="{Binding BoundsSource}" Width="140" />
                 <DataGridTextColumn Header="Точность габарита" Binding="{Binding BoundsAccuracy}" Width="130" />

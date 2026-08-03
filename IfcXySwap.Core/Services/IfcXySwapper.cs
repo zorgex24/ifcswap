@@ -1,4 +1,4 @@
-using IfcXySwap.Core.Models;
+﻿using IfcXySwap.Core.Models;
 using Xbim.Common;
 using Xbim.Ifc;
 using Xbim.Ifc4.Interfaces;
@@ -32,6 +32,7 @@ public sealed class IfcXySwapper
         CartesianPointUsageIndex usageIndex,
         TransformMode mode = TransformMode.SwapCentersRotateShape,
         RotationDirection direction = RotationDirection.CounterClockwise,
+        TransformScope scope = TransformScope.Group,
         IProgress<SwapProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
@@ -59,7 +60,7 @@ public sealed class IfcXySwapper
 
             try
             {
-                if (TransformSingle(model, factory, usageIndex, item, mode, direction))
+                if (TransformSingle(model, factory, usageIndex, item, mode, direction, scope))
                     changed++;
             }
             catch (Exception ex)
@@ -87,9 +88,10 @@ public sealed class IfcXySwapper
         CartesianPointUsageIndex usageIndex,
         ProxyPlacementInfo item,
         TransformMode mode,
-        RotationDirection direction)
+        RotationDirection direction,
+        TransformScope scope)
     {
-        if (PlacementPlanner.Plan(item, mode, direction) is not { } plan)
+        if (PlacementPlanner.Plan(item, mode, direction, scope) is not { } plan)
         {
             item.Status = SwapStatus.Failed;
             item.AddNote("Нет данных для пересчёта размещения: не посчитан центр или матрицы");

@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Text;
 using IfcXySwap.Core.Models;
 
@@ -20,6 +20,7 @@ public sealed class ReportWriter
         "Глобальные после X", "Глобальные после Y", "Глобальные после Z",
         "Центр X", "Центр Y", "Центр Z", "Центр X→", "Центр Y→",
         "Смещение центра", "Источник габарита", "Точность габарита",
+        "Группа", "Объектов в группе", "Центр группы X", "Центр группы Y", "Центр группы Z",
         "Статус", "Note",
     ];
 
@@ -28,7 +29,8 @@ public sealed class ReportWriter
         SwapReport report,
         string path,
         TransformMode mode = TransformMode.SwapCentersRotateShape,
-        RotationDirection direction = RotationDirection.CounterClockwise)
+        RotationDirection direction = RotationDirection.CounterClockwise,
+        TransformScope scope = TransformScope.Group)
     {
         ArgumentNullException.ThrowIfNull(report);
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
@@ -38,7 +40,7 @@ public sealed class ReportWriter
             Directory.CreateDirectory(directory);
 
         // UTF-8 именно с BOM: без него Excel читает файл в системной кодировке.
-        File.WriteAllText(path, Build(report, mode, direction), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+        File.WriteAllText(path, Build(report, mode, direction, scope), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
     }
 
     /// <summary>
@@ -48,7 +50,8 @@ public sealed class ReportWriter
     public string Build(
         SwapReport report,
         TransformMode mode = TransformMode.SwapCentersRotateShape,
-        RotationDirection direction = RotationDirection.CounterClockwise)
+        RotationDirection direction = RotationDirection.CounterClockwise,
+        TransformScope scope = TransformScope.Group)
     {
         ArgumentNullException.ThrowIfNull(report);
 
@@ -58,13 +61,14 @@ public sealed class ReportWriter
         foreach (var item in report.Items)
         {
             // До правки колонки «после» — предпросмотр режима, после правки — записанные значения.
-            var plan = item.NewX is null ? PlacementPlanner.Plan(item, mode, direction) : null;
+            var plan = item.NewX is null ? PlacementPlanner.Plan(item, mode, direction, scope) : null;
 
             var before = item.GlobalBefore;
             var after = item.GlobalAfter ?? plan?.GlobalLocation;
             var center = item.Center;
-            var newCenter = item.CenterAfter
-                            ?? (center is { } value ? CenterTransform.Apply(value, mode, direction) : null);
+            // Центр объекта двигается матрицей выбранной области: у группы она построена
+            // от общего центра, поэтому «свои» обменянные координаты тут не подходят.
+            var newCenter = item.CenterAfter ?? plan?.GlobalCenter;
 
             var fields = new[]
             {
@@ -92,6 +96,11 @@ public sealed class ReportWriter
                 Number(item.CenterOffset),
                 Describe(item.BoundsSource),
                 item.BoundsSource == BoundsSource.None ? string.Empty : Describe(item.BoundsAccuracy),
+                item.GroupIndex?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
+                item.GroupSize.ToString(CultureInfo.InvariantCulture),
+                Number(item.GroupCenter?.X),
+                Number(item.GroupCenter?.Y),
+                Number(item.GroupCenter?.Z),
                 item.Status.ToDisplayString(),
                 item.Note,
             };

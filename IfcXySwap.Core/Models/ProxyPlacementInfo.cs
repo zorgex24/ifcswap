@@ -63,6 +63,22 @@ public sealed class ProxyPlacementInfo
     /// <summary>Геометрический центр после применённой правки; до правки — <c>null</c>.</summary>
     public GlobalCoordinates? CenterAfter { get; set; }
 
+    /// <summary>Номер группы соприкасающихся объектов; <c>null</c> — группа не определена.</summary>
+    public int? GroupIndex { get; set; }
+
+    /// <summary>Сколько объектов в группе; 1 — объект стоит особняком.</summary>
+    public int GroupSize { get; set; } = 1;
+
+    /// <summary>
+    /// Центр группы. В режиме <see cref="TransformScope.Group"/> именно он служит центром
+    /// поворота и переносится в точку с обменянными X и Y — вместо центра самого объекта.
+    /// </summary>
+    public GlobalCoordinates? GroupCenter { get; set; }
+
+    /// <summary>Центр, вокруг которого объект будет преобразован в заданной области.</summary>
+    public GlobalCoordinates? PivotCenter(TransformScope scope) =>
+        scope == TransformScope.Group && GroupCenter is { } group ? group : Center;
+
     /// <summary>Центр локального габарита — он же смещение геометрии от точки вставки.</summary>
     public GlobalCoordinates? LocalCenter { get; set; }
 

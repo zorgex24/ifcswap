@@ -1,6 +1,7 @@
-using IfcXySwap.Core.Models;
+﻿using IfcXySwap.Core.Models;
 using Xbim.Common.Step21;
 using Xbim.Ifc;
+using Xbim.Ifc4.Interfaces;
 using Xbim.IO;
 
 namespace IfcXySwap.Core.Services;
@@ -59,18 +60,24 @@ public sealed class IfcSwapSession : IDisposable
     public static Task<IfcSwapSession> OpenAsync(
         string path,
         IProgress<SwapProgress>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        double groupTolerance = ProxyGroupIndex.DefaultTolerance)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
-        return Task.Run(() => Open(path, progress, cancellationToken), cancellationToken);
+        return Task.Run(() => Open(path, progress, cancellationToken, groupTolerance), cancellationToken);
     }
 
     /// <summary>Синхронный вариант <see cref="OpenAsync"/> — используется в тестах.</summary>
+    /// <param name="groupTolerance">
+    /// Наибольший зазор между габаритами, при котором объекты считаются одной группой.
+    /// Разбиение строится всегда — переключение режима в окне не требует повторного разбора файла.
+    /// </param>
     public static IfcSwapSession Open(
         string path,
         IProgress<SwapProgress>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        double groupTolerance = ProxyGroupIndex.DefaultTolerance)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
@@ -105,7 +112,18 @@ public sealed class IfcSwapSession : IDisposable
             var geometryIndex = ProxyGeometryIndex.Build(model, progress, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
 
-            var report = new IfcAnalyzer().Analyze(model, usageIndex, path, geometryIndex, progress, cancellationToken);
+            // Группы строятся по тем же габаритам: объекты, собранные встык, должны
+            // поворачиваться вокруг общего центра, а не каждый вокруг своего.
+            var groupIndex = ProxyGroupIndex.Build(
+                geometryIndex,
+                model.Instances.OfType<IIfcBuildingElementProxy>().Select(p => p.EntityLabel),
+                groupTolerance,
+                progress,
+                cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var report = new IfcAnalyzer().Analyze(
+                model, usageIndex, path, geometryIndex, progress, cancellationToken, groupIndex);
             cancellationToken.ThrowIfCancellationRequested();
 
             // Диагностика структуры идёт сразу за анализом: решение «правка размещения вообще
@@ -135,11 +153,12 @@ public sealed class IfcSwapSession : IDisposable
         TransformMode mode = TransformMode.SwapCentersRotateShape,
         RotationDirection direction = RotationDirection.CounterClockwise,
         IProgress<SwapProgress>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        TransformScope scope = TransformScope.Group)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(outputPath);
 
-        return Task.Run(() => ApplyAndSave(outputPath, mode, direction, progress, cancellationToken), cancellationToken);
+        return Task.Run(() => ApplyAndSave(outputPath, mode, direction, progress, cancellationToken, scope), cancellationToken);
     }
 
     /// <summary>Синхронный вариант <see cref="ApplyAndSaveAsync"/> — используется в тестах.</summary>
@@ -148,7 +167,8 @@ public sealed class IfcSwapSession : IDisposable
         TransformMode mode = TransformMode.SwapCentersRotateShape,
         RotationDirection direction = RotationDirection.CounterClockwise,
         IProgress<SwapProgress>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        TransformScope scope = TransformScope.Group)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentException.ThrowIfNullOrWhiteSpace(outputPath);
@@ -163,7 +183,7 @@ public sealed class IfcSwapSession : IDisposable
             throw new ArgumentException("Файл назначения совпадает с исходным. Исходный файл не перезаписывается.", nameof(outputPath));
 
         var swapper = new IfcXySwapper();
-        swapper.Apply(_model, Report.Items, _usageIndex, mode, direction, progress, cancellationToken);
+        swapper.Apply(_model, Report.Items, _usageIndex, mode, direction, scope, progress, cancellationToken);
         IsApplied = true;
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -176,6 +196,8 @@ public sealed class IfcSwapSession : IDisposable
             TotalEntities = (int)Math.Min(int.MaxValue, _model.Instances.Count),
             ProxiesFound = Report.ProxiesFound,
             Items = Report.Items,
+            Groups = Report.Groups,
+            GroupTolerance = Report.GroupTolerance,
         };
 
         return Report;

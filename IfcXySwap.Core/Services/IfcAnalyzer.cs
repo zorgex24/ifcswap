@@ -19,13 +19,18 @@ public sealed class IfcAnalyzer
     /// Обратный индекс ссылок. Нужен, чтобы заранее сказать, потребуется ли клонирование сущностей.
     /// </param>
     /// <param name="sourcePath">Путь к исходному файлу — только для отчёта.</param>
+    /// <param name="groups">
+    /// Разбиение на группы соприкасающихся объектов. Только заполняет строки отчёта: на статус
+    /// объекта группа не влияет, а используется правкой в режиме <see cref="TransformScope.Group"/>.
+    /// </param>
     public SwapReport Analyze(
         IModel model,
         CartesianPointUsageIndex usageIndex,
         string sourcePath = "",
         ProxyGeometryIndex? geometry = null,
         IProgress<SwapProgress>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        ProxyGroupIndex? groups = null)
     {
         ArgumentNullException.ThrowIfNull(model);
         ArgumentNullException.ThrowIfNull(usageIndex);
@@ -42,7 +47,8 @@ public sealed class IfcAnalyzer
             cancellationToken.ThrowIfCancellationRequested();
             index++;
 
-            items.Add(Describe(model, proxy, index, usageIndex, geometry?.Get(proxy.EntityLabel)));
+            items.Add(Describe(model, proxy, index, usageIndex,
+                geometry?.Get(proxy.EntityLabel), groups?.Get(proxy.EntityLabel)));
 
             if (progress is not null && (index % 200 == 0 || index == proxies.Count))
             {
@@ -59,6 +65,8 @@ public sealed class IfcAnalyzer
             TotalEntities = (int)Math.Min(int.MaxValue, model.Instances.Count),
             ProxiesFound = proxies.Count,
             Items = items,
+            Groups = groups?.Groups ?? Array.Empty<ProxyGroupInfo>(),
+            GroupTolerance = groups?.Tolerance ?? ProxyGroupIndex.DefaultTolerance,
         };
     }
 
@@ -70,7 +78,8 @@ public sealed class IfcAnalyzer
         IIfcBuildingElementProxy proxy,
         int index,
         CartesianPointUsageIndex usageIndex,
-        ProxyGeometryInfo? geometry)
+        ProxyGeometryInfo? geometry,
+        ProxyGroupInfo? group)
     {
         var placement = proxy.ObjectPlacement;
         var is2D = (placement as IIfcLocalPlacement)?.RelativePlacement is IIfcAxis2Placement2D;
@@ -86,6 +95,7 @@ public sealed class IfcAnalyzer
         };
 
         var geometryProblem = FillGeometry(info, geometry);
+        FillGroup(info, group);
 
         switch (placement)
         {
@@ -157,6 +167,25 @@ public sealed class IfcAnalyzer
 
         info.AddNote("Габарит представления пуст — центр посчитать не по чему");
         return SwapStatus.NoGeometry;
+    }
+
+    /// <summary>
+    /// Группа объекта. На статус не влияет — объект без группы просто преобразуется поодиночке.
+    /// </summary>
+    private static void FillGroup(ProxyPlacementInfo info, ProxyGroupInfo? group)
+    {
+        if (group is null)
+            return;
+
+        info.GroupIndex = group.Index;
+        info.GroupSize = group.Size;
+        info.GroupCenter = group.Center;
+
+        if (!group.IsSingle)
+        {
+            info.AddNote($"Группа {group.Index}: объектов {group.Size} — " +
+                         "в режиме групп поворот идёт вокруг общего центра");
+        }
     }
 
     /// <summary>Разбор <c>IfcLocalPlacement</c>: точка вставки, координаты, необходимость клонирования.</summary>

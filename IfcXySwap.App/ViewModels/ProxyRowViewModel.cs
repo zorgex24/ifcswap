@@ -15,17 +15,19 @@ public sealed class ProxyRowViewModel
     public ProxyRowViewModel(
         ProxyPlacementInfo source,
         TransformMode mode = TransformMode.SwapCentersRotateShape,
-        RotationDirection direction = RotationDirection.CounterClockwise)
+        RotationDirection direction = RotationDirection.CounterClockwise,
+        TransformScope scope = TransformScope.Group)
     {
         ArgumentNullException.ThrowIfNull(source);
 
         // До правки колонки «после» показывают предпросмотр выбранного режима, после правки —
         // фактически записанные значения. Считает их один и тот же планировщик, поэтому
         // предпросмотр и результат не расходятся.
-        var plan = source.NewX is null ? PlacementPlanner.Plan(source, mode, direction) : null;
+        var plan = source.NewX is null ? PlacementPlanner.Plan(source, mode, direction, scope) : null;
 
-        var newCenter = source.CenterAfter
-                        ?? (source.Center is { } center ? CenterTransform.Apply(center, mode, direction) : null);
+        // Центр объекта двигается матрицей, построенной от центра группы, — иначе в таблице
+        // окажутся «свои» обменянные координаты, а в файл уйдут другие.
+        var newCenter = source.CenterAfter ?? (plan?.GlobalCenter as GlobalCoordinates?);
 
         CenterX = Format(source.Center?.X);
         CenterY = Format(source.Center?.Y);
@@ -50,6 +52,13 @@ public sealed class ProxyRowViewModel
         NewY = Format(source.NewY ?? plan?.Location.Y);
         GlobalBefore = Format(source.GlobalBefore);
         GlobalAfter = Format(source.GlobalAfter ?? plan?.GlobalLocation);
+        Group = source.GroupIndex is { } group
+            ? (source.GroupSize > 1 ? $"{group} ({source.GroupSize})" : group.ToString(CultureInfo.InvariantCulture))
+            : "—";
+        GroupCenterX = Format(source.GroupCenter?.X);
+        GroupCenterY = Format(source.GroupCenter?.Y);
+        IsGrouped = source.GroupSize > 1;
+
         Status = source.Status.ToDisplayString();
         Note = source.Note;
         IsSkipped = !source.Status.IsProcessable() && source.Status != SwapStatus.Swapped;
@@ -115,6 +124,18 @@ public sealed class ProxyRowViewModel
 
     /// <summary>Точность габарита.</summary>
     public string BoundsAccuracy { get; }
+
+    /// <summary>Номер группы и её размер в скобках; «—» — группа не определена.</summary>
+    public string Group { get; }
+
+    /// <summary>Центр группы по X — вокруг него идёт поворот в режиме групп.</summary>
+    public string GroupCenterX { get; }
+
+    /// <summary>Центр группы по Y.</summary>
+    public string GroupCenterY { get; }
+
+    /// <summary>Объект входит в группу больше чем из одного элемента.</summary>
+    public bool IsGrouped { get; }
 
     /// <summary>Статус для отображения.</summary>
     public string Status { get; }
