@@ -160,22 +160,34 @@ public sealed class IfcXySwapper
 
         // 2. Направления осей. Без явной записи RefDirection поворот в файл не попадёт —
         // ровно этого не хватало первой версии.
+        var existingAxis = (axisPlacement as IIfcAxis2Placement3D)?.Axis;
+        var existingRefDirection = axisPlacement switch
+        {
+            IIfcAxis2Placement3D placement3D => placement3D.RefDirection,
+            IIfcAxis2Placement2D placement2D => placement2D.RefDirection,
+            _ => null,
+        };
+
+        // У IfcAxis2Placement3D действует правило WR5 (AxisAndRefDirProvision): Axis и
+        // RefDirection задаются либо оба, либо ни одного. Поворот на 90° оставляет ось Z
+        // значением по умолчанию, поэтому раньше в файл уходил один RefDirection — схемно
+        // недопустимая пара, на которой сторонние программы либо отвергают объект, либо молча
+        // теряют поворот (в самом xBIM ровно этот случай ломает ToMatrix3D, см. заметки).
+        // Поэтому решение «писать оси» принимается один раз и сразу для обеих.
+        var omitAxes = is2D
+            ? plan.RefDirectionIsDefault
+            : plan.AxisIsDefault && plan.RefDirectionIsDefault &&
+              existingAxis is null && existingRefDirection is null;
+
         var axis = is2D
             ? null
             : ResolveDirection(
-                model, factory, usageIndex,
-                (axisPlacement as IIfcAxis2Placement3D)?.Axis,
-                plan.Axis, plan.AxisIsDefault, cloneAxisPlacement, threeDimensional: true, item);
+                model, factory, usageIndex, existingAxis,
+                plan.Axis, omitAxes, cloneAxisPlacement, threeDimensional: true, item);
 
         var refDirection = ResolveDirection(
-            model, factory, usageIndex,
-            axisPlacement switch
-            {
-                IIfcAxis2Placement3D placement3D => placement3D.RefDirection,
-                IIfcAxis2Placement2D placement2D => placement2D.RefDirection,
-                _ => null,
-            },
-            plan.RefDirection, plan.RefDirectionIsDefault, cloneAxisPlacement, threeDimensional: !is2D, item);
+            model, factory, usageIndex, existingRefDirection,
+            plan.RefDirection, omitAxes, cloneAxisPlacement, threeDimensional: !is2D, item);
 
         // 3. Размещение: копия или правка на месте.
         IIfcAxis2Placement targetAxisPlacement;
@@ -231,21 +243,26 @@ public sealed class IfcXySwapper
 
     /// <summary>
     /// Направление для записи в размещение: существующее правится, общее клонируется,
-    /// отсутствующее создаётся — но только если значение отличается от принятого по умолчанию.
+    /// отсутствующее создаётся — если только вызывающий не решил оси не записывать вовсе.
     /// </summary>
+    /// <param name="omit">
+    /// Оси в файл не пишутся: значения совпадают с принятыми по умолчанию и в исходном
+    /// размещении их тоже не было. Решение принимается сразу для пары <c>Axis</c>/<c>RefDirection</c>
+    /// — по отдельности их записывать нельзя (WR5 у <c>IfcAxis2Placement3D</c>).
+    /// </param>
     private static IIfcDirection? ResolveDirection(
         IfcStore model,
         ISchemaEntityFactory factory,
         CartesianPointUsageIndex usageIndex,
         IIfcDirection? existing,
         Direction3 value,
-        bool isDefault,
+        bool omit,
         bool forceNew,
         bool threeDimensional,
         ProxyPlacementInfo item)
     {
         // Значение по умолчанию не записываем: файл остаётся чище, смысл тот же.
-        if (existing is null && isDefault)
+        if (existing is null && omit)
             return null;
 
         double? z = threeDimensional ? value.Z : null;

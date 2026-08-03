@@ -133,6 +133,14 @@ dotnet test IfcXySwap.sln --filter "FullyQualifiedName~SwapBehaviourTests"
   X ортогонализуется относительно Z, Y = Z × X). Регрессии закреплены тестами
   `SharedDirection_IsCloned_AndOtherObjectKeepsItsAxes` и
   `Parent2DPlacementWithoutRefDirection_DoesNotProduceNaN`.
+- **`Axis` и `RefDirection` пишутся только парой.** У `IfcAxis2Placement3D` есть правило WR5
+  (`AxisAndRefDirProvision`): обе оси заданы либо ни одной. Поворот на 90° оставляет ось Z
+  значением по умолчанию, поэтому «писать только изменившееся» даёт схемно недопустимую пару
+  `(#точка, $, #направление)`. Такой файл сторонние программы либо отвергают, либо разбирают
+  неверно: `ToMatrix3D` (дефект 1 выше) возвращает для неё единичный поворот, и объект уезжает
+  на весь перенос размещения, не повернувшись. Решение принимается один раз на пару —
+  `omitAxes` в `IfcXySwapper.TransformSingle`; регрессия закреплена тестом
+  `WrittenRotation_KeepsAxisAndRefDirectionTogether`.
 - `IfcModelProviders.EnsureConfigured()` должен вызываться до первого открытия модели:
   настроить контейнер xBIM можно только пока `XbimServices.Current.IsBuilt == false`.
 - xBIM при сохранении перезаписывает файл целиком (заголовок, нумерация, форматирование чисел) —

@@ -3,6 +3,7 @@ using IfcXySwap.Core.Services;
 using Xbim.Common.Step21;
 using Xbim.Ifc;
 using Xbim.Ifc4.Interfaces;
+using XbimPlacementExtensions = Xbim.Ifc.Extensions.IfcPlacementExtensions;
 
 namespace IfcXySwap.Tests;
 
@@ -48,6 +49,49 @@ public sealed class SwapBehaviourTests
         var placement = Placement3D(product);
         Assert.NotNull(placement.RefDirection);
         Assert.Equal([0d, 1d, 0d], Ratios(placement.RefDirection!));
+    }
+
+    /// <summary>
+    /// Записанный поворот читается сторонними программами: <c>Axis</c> и <c>RefDirection</c>
+    /// стоят в паре, как требует правило WR5 у <c>IfcAxis2Placement3D</c>.
+    /// </summary>
+    /// <remarks>
+    /// Регрессия: раньше записывался один <c>RefDirection</c>, потому что ось Z оставалась
+    /// значением по умолчанию. Такая пара недопустима по схеме, и разбор в xBIM
+    /// (<c>IfcPlacementExtensions.ToMatrix3D</c>) молча возвращал единичный поворот — объект
+    /// уезжал на весь перенос размещения, не повернувшись. Поэтому проверяется не только
+    /// наличие обеих осей, но и то, как файл прочитает сам xBIM.
+    /// </remarks>
+    [Theory]
+    [MemberData(nameof(Schemas))]
+    public void WrittenRotation_KeepsAxisAndRefDirectionTogether(XbimSchemaVersion schema)
+    {
+        using var source = BuildModel(schema, model =>
+        {
+            TestModels.NewBoxProxy(model, "Proxy", TestModels.NewLocalPlacementAt(model, 10, 20, 30));
+        });
+
+        using var session = IfcSwapSession.Open(source.Path);
+        var output = source.Sibling("out.ifc");
+        session.ApplyAndSave(output);
+
+        using var saved = OpenSaved(output);
+        var product = TestModels.GetProductByName(saved, "Proxy");
+        var placement = Placement3D(product);
+
+        Assert.NotNull(placement.Axis);
+        Assert.NotNull(placement.RefDirection);
+        Assert.Equal([0d, 0d, 1d], Ratios(placement.Axis!));
+
+        // Ни одно размещение в файле не должно остаться с половиной пары.
+        Assert.DoesNotContain(
+            saved.Instances.OfType<IIfcAxis2Placement3D>(),
+            p => (p.Axis is null) != (p.RefDirection is null));
+
+        // Поворот на 90° против часовой: ось X объекта смотрит в +Y.
+        var matrix = XbimPlacementExtensions.ToMatrix3D(product.ObjectPlacement!);
+        Assert.Equal(0d, matrix.M11, precision: 9);
+        Assert.Equal(1d, matrix.M12, precision: 9);
     }
 
     /// <summary>
